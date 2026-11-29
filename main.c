@@ -33,6 +33,7 @@
 #undef __target_arm__
 
 #include "helper.h"
+#include "container.h"
 
 #define foreach_chunk(a) for (struct chunk *a = first_chunk; a != NULL; a = a->next)
 
@@ -389,7 +390,10 @@ void my_callback(Image3Header *tag, Image3RootHeader *root) {
 };
 
 
+
 int main(int argc, char *argv[]) {
+  int modern = container_cli(argc, argv);
+  if (modern != -2) return modern;
 
   if (argc < 3) {
     printf("Usage: %s <infile> [<outfile>] <options>\n", argv[0]);
@@ -400,9 +404,12 @@ int main(int argc, char *argv[]) {
     printf("\t\t\t\t(Note: this option must be used on the decrypted file)\n");
     printf("\t-l, --list\t\tlist tags present in file\n");
     printf("\t-b, --kbags\t\tprint kbags\n");
-    printf("\t-r, --raw\t\tdump the DATA tag to <outfile>\n");
-    printf("\t-x, --decompress\tdecompress lzss compressed kernelcache\n");
-    printf("\t-c, --compress\t\tlzss compress an uncompressed kernelcache\n");
+    printf("\t-r, --raw\t\textract container payload to <outfile>\n");
+    printf("\t-x, --decompress\tdecompress LZSS compressed kernelcache\n");
+    printf("\t-c, --compress\t\tLZSS compress an uncompressed kernelcache\n");
+    printf("\t--inspect\t\tprint IMG1/IMG2/IMG3 metadata as JSON\n");
+    printf("\t--pseudo-gid\t\tderive a candidate pseudo-GID IMG3 IV/key\n");
+    printf("\t-t, --template <file>\trepack with a container or LZSS template\n");
     return -1;
   }
 

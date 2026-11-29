@@ -1,5 +1,5 @@
 # reimagine
-This tool can be used for decrypting IMG3 files, listing and dumping their tags, stripping the IMG3 container, and compressing/decompressing lzss kernelcaches.
+This tool inspects, extracts, and repacks IMG1, IMG2, and IMG3 components. It also lists IMG3 tags and compresses or decompresses LZSS kernelcaches. 8900 format 0x03 uses the built-in S5L8900 key 0x837, while format 0x01 needs an explicit IV and key. Encrypted IMG3 images need an IV and key; `--pseudo-gid` derives a candidate from an AES-128 KBAG; check the decoded payload.
 
 **Licensed under GNU GPL.**
 
@@ -12,9 +12,12 @@ Usage: reimagine <infile> [<outfile>] <options>
 				(Note: this option must be used on the decrypted file)
 	-l, --list		list tags present in file
 	-b, --kbags		print kbags
-	-r, --raw		dump the DATA tag to <outfile>
-	-x, --decompress	decompress lzss compressed kernelcache
-	-c, --compress		lzss compress an uncompressed kernelcache
+	-r, --raw		extract container payload to <outfile>
+	-x, --decompress	decompress LZSS compressed kernelcache
+	-c, --compress		LZSS compress an uncompressed kernelcache
+	--inspect		print IMG1/IMG2/IMG3 metadata as JSON
+	--pseudo-gid		derive a candidate IMG3 IV/key, or use with -r
+	-t, --template <file>	repack with a container or LZSS template
 ```
 
 ## Example usage
@@ -24,4 +27,4 @@ Usage: reimagine <infile> [<outfile>] <options>
 `reimagine kernel.macho kernelcache.lzss -c -r`
 
 ## Building
-`make`
+`make` (requires OpenSSL and zlib development libraries)

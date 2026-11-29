@@ -377,7 +377,7 @@ kcache_compress_kernel (void *uncompressedKernel, int uncompressed_size, void **
 	memcpy (hdr->data, lzss, clen);
 	free (lzss);
 
-	printf ("compress_kernel: kernelcache compressed to 0x%x bytes\n", clen);
+	fprintf (stderr, "compress_kernel: kernelcache compressed to 0x%x bytes\n", clen);
 
 	*compressedKernel = hdr;
 	*compressed_size = total;
