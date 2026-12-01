@@ -331,8 +331,7 @@ static int extract(const Blob *b, const Image *m, const char *out,
         size_t j = n;
         while (j < padded && b->p[m->off + j] == 0)
           j++;
-        if (j != padded)
-          cipher_n = padded;
+        cipher_n = j != padded ? padded : n & ~(size_t)15;
       } else
         cipher_n = n & ~(size_t)15;
       if (cipher_n > n) {
@@ -613,6 +612,85 @@ static int container_replace(const char *source, const char *payload,
   return result;
 }
 
+static void pwnage_tail(unsigned char t[0x54]) {
+  memset(t, 0, 0x54);
+  t[0x30] = 1;
+  t[0x50] = 0xec;
+  t[0x51] = 0x57;
+  t[0x52] = 0x00;
+  t[0x53] = 0x20;
+}
+
+/* Stock S5L8900 IMG1 certificates are 0xc0a bytes; a pwnage 2.0 one is 0xc5e. */
+static int pwnage_classify(const Blob *b, const Image *m, size_t *cert_start,
+                           int *patched) {
+  const unsigned char *p = b->p;
+  if (m->format != 1 || m->encrypted)
+    return fail("pwnage 2.0 requires a plaintext IMG1 image");
+  size_t size = rd(p + 12), sig = rd(p + 16), cert = rd(p + 20),
+         len = rd(p + 24);
+  if (size != m->size || sig != size || cert != size + 0x80)
+    return fail("unexpected S5L8900 IMG1 certificate layout");
+  size_t start = 0x800 + cert;
+  if (start + len != b->n)
+    return fail("unexpected S5L8900 IMG1 certificate layout");
+  if (len == 0xc0a && p[start + 0x8be] == 0x4b && p[start + 0xb08] == 0x01) {
+    *cert_start = start;
+    *patched = 0;
+    return 0;
+  }
+  unsigned char tail[0x54];
+  pwnage_tail(tail);
+  if (len == 0xc5e && p[start + 0x8be] == 0x9f && p[start + 0xb08] == 0x55 &&
+      !memcmp(p + b->n - 0x54, tail, 0x54)) {
+    *cert_start = start;
+    *patched = 1;
+    return 0;
+  }
+  return fail("unexpected S5L8900 IMG1 certificate layout");
+}
+
+/* Overflow the IMG1 certificate: 0x54-byte tail and two flipped length bytes. */
+static int container_pwnage(const char *source, const char *output) {
+  Blob input = {0}, tmpl = {0}, out = {0};
+  Image image;
+  size_t start = 0;
+  int patched = 0;
+  if (read_blob(source, &input))
+    return 1;
+  int result = parse(&input, &image);
+  if (!result)
+    result = pwnage_classify(&input, &image, &start, &patched);
+  if (!result && patched)
+    result = write_blob(output, input.p, input.n);
+  if (result || patched) {
+    free(input.p);
+    return result;
+  }
+  unsigned char tail[0x54];
+  pwnage_tail(tail);
+  tmpl.n = input.n + 0x54;
+  tmpl.p = malloc(tmpl.n);
+  if (!tmpl.p) {
+    free(input.p);
+    return fail("out of memory");
+  }
+  memcpy(tmpl.p, input.p, input.n);
+  memcpy(tmpl.p + input.n, tail, 0x54);
+  tmpl.p[start + 0x8be] = 0x9f;
+  tmpl.p[start + 0xb08] = 0x55;
+  wr(tmpl.p + 24, 0xc0a + 0x54);
+  result = replace_img1(&tmpl, tmpl.p + 0x800, image.size, &out);
+  if (!result && (out.n < 0x54 || memcmp(out.p + out.n - 0x54, tail, 0x54)))
+    result = fail("pwnage 2.0 overflow tail changed");
+  if (!result)
+    result = write_blob(output, out.p, out.n);
+  free(out.p);
+  free(tmpl.p);
+  free(input.p);
+  return result;
+}
+
 static int container_pseudo_gid_key(const char *source) {
   Blob input = {0};
   Image image;
@@ -720,11 +798,13 @@ int container_cli(int argc, char **argv) {
   const char *unknown = NULL;
   char combined_iv[33] = {0};
   int inspect = 0, raw = 0, compress = 0, decompress = 0;
-  int pseudo_gid = 0, legacy = 0;
+  int pseudo_gid = 0, legacy = 0, pwnage = 0;
 
   for (int i = output ? 3 : 2; i < argc; i++) {
     if (!strcmp(argv[i], "--inspect"))
       inspect = 1;
+    else if (!strcmp(argv[i], "--pwnage"))
+      pwnage = 1;
     else if (!strcmp(argv[i], "--pseudo-gid"))
       pseudo_gid = 1;
     else if (!strcmp(argv[i], "-t") || !strcmp(argv[i], "--template")) {
@@ -770,7 +850,7 @@ int container_cli(int argc, char **argv) {
       unknown = argv[i];
   }
 
-  if (inspect || template || pseudo_gid) {
+  if (inspect || template || pseudo_gid || pwnage) {
     if (unknown) {
       fprintf(stderr, "reimagine: unknown option: %s\n", unknown);
       return 1;
@@ -778,6 +858,12 @@ int container_cli(int argc, char **argv) {
     if (legacy)
       return cli_error(
           "new container options cannot be combined with IMG3 tag options");
+  }
+  if (pwnage) {
+    if (!output || inspect || template || raw || compress || decompress ||
+        key_hex || iv_hex || pseudo_gid)
+      return cli_error("--pwnage requires only INPUT OUTPUT");
+    return container_pwnage(source, output);
   }
   if (inspect) {
     if (output || template || raw || compress || decompress || key_hex ||
