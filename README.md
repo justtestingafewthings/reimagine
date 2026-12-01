@@ -18,6 +18,7 @@ Usage: reimagine <infile> [<outfile>] <options>
 	--inspect		print IMG1/IMG2/IMG3 metadata as JSON
 	--pseudo-gid		derive a candidate IMG3 IV/key, or use with -r
 	--pwnage		apply the pwnage 2.0 IMG1 certificate overflow
+	--24kpwn <n88|n72>	build a 24Kpwn LLB (needs -t)
 	-t, --template <file>	repack with a container or LZSS template
 ```
 

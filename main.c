@@ -410,6 +410,7 @@ int main(int argc, char *argv[]) {
     printf("\t--inspect\t\tprint IMG1/IMG2/IMG3 metadata as JSON\n");
     printf("\t--pseudo-gid\t\tderive a candidate pseudo-GID IMG3 IV/key\n");
     printf("\t--pwnage\t\tapply the pwnage 2.0 IMG1 certificate overflow\n");
+    printf("\t--24kpwn <n88|n72>\tbuild a 24Kpwn LLB (needs -t)\n");
     printf("\t-t, --template <file>\trepack with a container or LZSS template\n");
     return -1;
   }
