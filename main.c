@@ -59,11 +59,8 @@
 char *outfile = NULL;
 char *stitchFile = NULL;
 
-unsigned int *key = NULL;
-unsigned int *iv = NULL;
+static Img3Options options;
 
-int hasKey = 0;
-int hasIV = 0;
 int shouldDump = 0;
 int shouldList = 0;
 int shouldPrintKBags = 0;
@@ -72,8 +69,6 @@ int invalidKBAG = 0;
 int dumpData = 0;
 int shouldDecompress = 0;
 int shouldCompress = 0;
-
-size_t keysize;
 
 static inline int round_up(int n, int m) {
   return (n + m - 1) & ~(m - 1);
@@ -212,28 +207,11 @@ void my_callback(Image3Header *tag, Image3RootHeader *root) {
 
   /* decrypt the image */
   if (tag->magic==kImage3TagData) {
-    if (hasIV && hasKey) {
+    if (options.key_size) {
       if (stitchFile!=NULL)
         printf("[i] Decrypting while file is set for stitching has no effect.\n");
 
       /* Ported from xpwntool & decodeimg3.pl */
-      uint8_t my_iv[16];
-      int i;
-      uint8_t bKey[32];
-
-      int keyBits = keysize*8;
-
-      for (i = 0; i < 16; i++) {
-        my_iv[i] = iv[i] & 0xff;
-      }
-
-      for (i = 0; i < (keyBits/8); i++) {
-        bKey[i] = key[i] & 0xff;
-      }
-
-      uint8_t ivec[16];
-      memcpy(ivec, my_iv, 16);
-
       size_t available = tag->size - sizeof(*tag);
       size_t data_size = tag->dataSize;
       if (data_size > available || data_size > SIZE_MAX - 15) {
@@ -264,7 +242,8 @@ void my_callback(Image3Header *tag, Image3RootHeader *root) {
       void *buf = _xmalloc(copy_size);
       memcpy(buf, (tag + 1), copy_size);
 
-      aes_cbc_decrypt(bKey, keyBits, ivec, (uint8_t *) buf, decrypt_size);
+      aes_cbc_decrypt(options.ivkey + 16, options.key_size * 8, options.ivkey,
+                      buf, decrypt_size);
 
       if (!verify_data(root->shshExtension.imageType, buf))
         printf("[W] You might have supplied wrong key/IV.\n");
@@ -365,6 +344,11 @@ void my_callback(Image3Header *tag, Image3RootHeader *root) {
 
       out_size = round_up(out_size, 4); /* padding */
       out_buff = realloc(out_buff, out_size);
+      if (!out_buff) {
+        fprintf(stderr, "[e] cannot allocate padded DATA\n");
+        exit(1);
+      }
+      memset((uint8_t *)out_buff + new_tag->dataSize, 0, out_size - new_tag->dataSize);
 
       new_tag->size = out_size + sizeof(Image3Header);
 
@@ -373,7 +357,7 @@ void my_callback(Image3Header *tag, Image3RootHeader *root) {
     }
     else {
       /* remove KBAG if we're decrypting add tag otherwise */
-      if (!(tag->magic==kImage3TagKeyBag && hasIV && hasKey))
+      if (!(tag->magic==kImage3TagKeyBag && options.key_size))
         add_chunk(tag, tag->size);
     }
   }
@@ -392,7 +376,7 @@ void my_callback(Image3Header *tag, Image3RootHeader *root) {
 
 
 int main(int argc, char *argv[]) {
-  int modern = container_cli(argc, argv);
+  int modern = container_cli(argc, argv, &options);
   if (modern != -2) return modern;
 
   if (argc < 3) {
@@ -408,7 +392,10 @@ int main(int argc, char *argv[]) {
     printf("\t-x, --decompress\tdecompress LZSS compressed kernelcache\n");
     printf("\t-c, --compress\t\tLZSS compress an uncompressed kernelcache\n");
     printf("\t--inspect\t\tprint IMG1/IMG2/IMG3 metadata as JSON\n");
-    printf("\t--pseudo-gid\t\tderive a candidate pseudo-GID IMG3 IV/key\n");
+    printf("\t--gid <key>\t\tdecrypt IMG3 with a hex GID key\n");
+    printf("\t--8930-gid\t\tdecrypt IMG3 with the S5L8930 GID key\n");
+    printf("\t--pseudo-gid\t\tdecrypt IMG3 with the pseudo-GID (AES-128 KBAG)\n");
+    printf("\t--print-ivkey\t\tprint the derived IV and key as one hex string\n");
     printf("\t--pwnage\t\tapply the pwnage 2.0 IMG1 certificate overflow\n");
     printf("\t--redirect <addr>\tpwnage overflow redirect (default 0x200057ec)\n");
     printf("\t--24kpwn <n88|n72>\tbuild a 24Kpwn LLB (needs -t)\n");
@@ -450,55 +437,40 @@ int main(int argc, char *argv[]) {
       shouldCompress = 1;
     }
 
-    if (strcmp(argv[argNo], "-k")==0 && (argNo + 1) < argc) {
-      hexToInts(argv[argNo + 1], &key, &keysize);
-
-      if (keysize%8!=0)
-        printf("[-] Check your key, it has to be 16, 24 or 32 bytes.\n");
-      else
-        hasKey = 1;
-    }
-
-    if (strcmp(argv[argNo], "-iv")==0 && (argNo + 1) < argc) {
-      size_t bytes;
-      hexToInts(argv[argNo + 1], &iv, &bytes);
-
-      if (bytes!=16)
-        printf("[-] Check your IV, it has to be 16 bytes.\n");
-      else
-        hasIV = 1;
-    }
-
-    if (strcmp(argv[argNo], "-ivk")==0 && (argNo + 1) < argc) {
-      size_t bytes;
-
-      char ivPart[33];
-      strncpy(ivPart, argv[argNo + 1], 32);
-      ivPart[32] = '\0';
-      hexToInts(ivPart, &iv, &bytes);
-
-      char *keyPart = argv[argNo + 1] + 32;
-      hexToInts(keyPart, &key, &keysize);
-      if (keysize%8!=0)
-        printf("[-] Check your ivkey, it has to be 32, 40 or 48 bytes.\n");
-      else {
-        hasIV = 1;
-        hasKey = 1;
-      }
-    }
-
-
     if (strcmp(argv[argNo], "-data")==0 && (argNo + 1) < argc) {
-      stitchFile = argv[argNo + 1];
+      stitchFile = argv[++argNo];
     }
 
     argNo++;
   }
 
-  if (outfile==NULL) {
-    char trailer[21] = "";
+  void *image_buffer = NULL;
+  size_t image_size = 0;
 
-    if (hasKey && hasIV)
+  if (image3_map_file(argv[1], &image_buffer, &image_size)!=0) {
+    printf("[-] Can't open file.\n");
+    return -1;
+  }
+
+  if (image_buffer==NULL) {
+    printf("[-] error\n");
+    return -1;
+  }
+
+  if (options.gid.size && img3_unwrap_key(image_buffer, image_size, &options))
+    return 1;
+  if (options.print_ivkey) {
+    for (size_t i = 0; i < 16 + options.key_size; i++)
+      printf("%02x", options.ivkey[i]);
+    putchar('\n');
+    free(image_buffer);
+    return 0;
+  }
+
+  if (outfile==NULL) {
+    char trailer[sizeof(".dec.raw.macho.lzss")] = "";
+
+    if (options.key_size)
       strcat(trailer, ".dec");
 
     if (dumpData)
@@ -518,19 +490,6 @@ int main(int argc, char *argv[]) {
   }
 
   DEBUG_PRINT("outfile is %s\n", outfile);
-
-  void *image_buffer = NULL;
-  size_t image_size = 0;
-
-  if (image3_map_file(argv[1], &image_buffer, &image_size)!=0) {
-    printf("[-] Can't open file.\n");
-    return -1;
-  }
-
-  if (image_buffer==NULL) {
-    printf("[-] error\n");
-    return -1;
-  }
 
   Image3RootHeader *orig = image_buffer;
 
@@ -567,37 +526,26 @@ int main(int argc, char *argv[]) {
     /* skip the root header, we'll get back to it later */
     size_t next_free = sizeof(Image3RootHeader);
 
-    int shsh = 0;
-    int data = 0;
+    /* SHSH is relative to the first tag. DATA may span two chunks. */
+    size_t shsh = total_size;
+    size_t next_tag = next_free;
     foreach_chunk(i) {
-      uint32_t *magic = i->data;
-
-#ifdef DEBUG
-      printf("Parsing chunk ");
-      PRINT_MAGIC(*magic);
-      printf("\n");
-#endif
-
-      if (*magic==kImage3TagData)
-        data = (uint32_t) next_free;
-      if (*magic==kImage3TagSignature)
-        shsh = (uint32_t) next_free;
-
+      if (next_free == next_tag) {
+        const Image3Header *tag = i->data;
+        if (tag->magic == kImage3TagSignature)
+          shsh = next_free - sizeof(Image3RootHeader);
+        next_tag += tag->size;
+      }
       memcpy(out_buffer + next_free, i->data, i->size);
       next_free += i->size;
     }
-
-    /* SHSH tag is not always present, if it isn't we use the end of file (next_free) in calculating offset */
-    shsh = shsh ? shsh : next_free;
-
-    DEBUG_PRINT("shsh %u data %u offset %u\n", shsh, data, offset(data, shsh) + 32);
 
     Image3RootHeader *out_header = (Image3RootHeader *) out_buffer;
     out_header->header.magic = kImage3Magic;
     out_header->header.size = total_size + sizeof(Image3RootHeader);
     out_header->header.dataSize = total_size;
 
-    out_header->shshExtension.shshOffset = offset(data, shsh) + 32;
+    out_header->shshExtension.shshOffset = shsh;
     out_header->shshExtension.imageType = orig->shshExtension.imageType;
   }
   else {

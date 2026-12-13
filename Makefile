@@ -16,6 +16,7 @@ reimagine: $(OBJECTS)
 %.o: %.c
 	$(CC) $(CFLAGS) $<
 
+main.o container.o: container.h
 container.o: payloads/24kpwn_s5l8920.h payloads/24kpwn_s5l8920_srom.h payloads/24kpwn_s5l8720_srom.h
 
 .PHONY: payloads

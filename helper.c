@@ -1,28 +1,5 @@
 #include <sys/types.h>
-#include <string.h>
-#include <stdlib.h>
 #include <stdio.h>
-
-int offset(int a, int b)
-{
-    if (a > b)
-        return a - b;
-    return b - a;
-}
-
-/* Borrowed from xpwn. */
-void hexToInts(const char* hex, unsigned int** buffer, size_t* bytes)
-{
-    *bytes = strlen(hex) / 2;
-    *buffer = (unsigned int*) malloc((*bytes) * sizeof(int));
-    size_t i;
-    for(i = 0; i < *bytes; i++)
-    {
-        sscanf(hex, "%2x", &((*buffer)[i]));
-        hex += 2;
-    }
-}
-
 #include <ctype.h>
 
 #ifndef HEXDUMP_COLS

@@ -16,7 +16,10 @@ Usage: reimagine <infile> [<outfile>] <options>
 	-x, --decompress	decompress LZSS compressed kernelcache
 	-c, --compress		LZSS compress an uncompressed kernelcache
 	--inspect		print IMG1/IMG2/IMG3 metadata as JSON
-	--pseudo-gid		derive a candidate IMG3 IV/key, or use with -r
+	--gid <key>		decrypt IMG3 with a hex GID key
+	--8930-gid		decrypt IMG3 with the S5L8930 GID key
+	--pseudo-gid		decrypt IMG3 with the pseudo-GID (AES-128 KBAG)
+	--print-ivkey		print the derived IV and key as one hex string
 	--pwnage		apply the pwnage 2.0 IMG1 certificate overflow
 	--24kpwn <n88|n72>	build a 24Kpwn LLB (needs -t)
 	-t, --template <file>	repack with a container or LZSS template
