@@ -1,7 +1,7 @@
 /*
- * Minimal AES-CBC decryption with runtime key size (128/192/256).
+ * Minimal AES-CBC and single-block ECB with runtime key size (128/192/256).
  * Derived from the public-domain tiny-AES-c (kokke/tiny-AES-c, Unlicense),
- * reduced to the inverse cipher and parameterized for all three key sizes.
+ * parameterized for all three key sizes.
  */
 
 #include <string.h>
@@ -179,6 +179,73 @@ inv_mix_columns (state_t *state)
 }
 
 static void
+sub_bytes (state_t *state)
+{
+	int i, j;
+	for (i = 0; i < 4; ++i)
+		for (j = 0; j < 4; ++j)
+			(*state)[j][i] = sbox[(*state)[j][i]];
+}
+
+static void
+shift_rows (state_t *state)
+{
+	uint8_t temp;
+
+	temp = (*state)[0][1];
+	(*state)[0][1] = (*state)[1][1];
+	(*state)[1][1] = (*state)[2][1];
+	(*state)[2][1] = (*state)[3][1];
+	(*state)[3][1] = temp;
+
+	temp = (*state)[0][2];
+	(*state)[0][2] = (*state)[2][2];
+	(*state)[2][2] = temp;
+	temp = (*state)[1][2];
+	(*state)[1][2] = (*state)[3][2];
+	(*state)[3][2] = temp;
+
+	temp = (*state)[0][3];
+	(*state)[0][3] = (*state)[3][3];
+	(*state)[3][3] = (*state)[2][3];
+	(*state)[2][3] = (*state)[1][3];
+	(*state)[1][3] = temp;
+}
+
+static void
+mix_columns (state_t *state)
+{
+	int i;
+	uint8_t tmp, tm, t;
+
+	for (i = 0; i < 4; ++i) {
+		t = (*state)[i][0];
+		tmp = (*state)[i][0] ^ (*state)[i][1] ^ (*state)[i][2] ^ (*state)[i][3];
+		tm = (*state)[i][0] ^ (*state)[i][1]; tm = xtime (tm); (*state)[i][0] ^= tm ^ tmp;
+		tm = (*state)[i][1] ^ (*state)[i][2]; tm = xtime (tm); (*state)[i][1] ^= tm ^ tmp;
+		tm = (*state)[i][2] ^ (*state)[i][3]; tm = xtime (tm); (*state)[i][2] ^= tm ^ tmp;
+		tm = (*state)[i][3] ^ t; tm = xtime (tm); (*state)[i][3] ^= tm ^ tmp;
+	}
+}
+
+static void
+cipher (state_t *state, const uint8_t *RoundKey, int Nr)
+{
+	int round;
+
+	add_round_key (0, state, RoundKey);
+	for (round = 1; round < Nr; ++round) {
+		sub_bytes (state);
+		shift_rows (state);
+		mix_columns (state);
+		add_round_key (round, state, RoundKey);
+	}
+	sub_bytes (state);
+	shift_rows (state);
+	add_round_key (Nr, state, RoundKey);
+}
+
+static void
 inv_cipher (state_t *state, const uint8_t *RoundKey, int Nr)
 {
 	int round;
@@ -215,4 +282,34 @@ aes_cbc_decrypt (const uint8_t *key, int keybits, const uint8_t iv[16], uint8_t 
 			buf[off + i] ^= prev[i];
 		memcpy (prev, cipher, 16);
 	}
+}
+
+void
+aes_cbc_encrypt (const uint8_t *key, int keybits, const uint8_t iv[16], uint8_t *buf, size_t len)
+{
+	int Nk = keybits / 32;
+	int Nr = Nk + 6;
+	uint8_t RoundKey[240];
+	const uint8_t *prev = iv;
+	size_t off;
+
+	key_expansion (RoundKey, key, Nk, Nr);
+	for (off = 0; off + 16 <= len; off += 16) {
+		int i;
+		for (i = 0; i < 16; i++)
+			buf[off + i] ^= prev[i];
+		cipher ((state_t *) (buf + off), RoundKey, Nr);
+		prev = buf + off;
+	}
+}
+
+void
+aes_ecb_encrypt (const uint8_t *key, int keybits, uint8_t block[16])
+{
+	int Nk = keybits / 32;
+	int Nr = Nk + 6;
+	uint8_t RoundKey[240];
+
+	key_expansion (RoundKey, key, Nk, Nr);
+	cipher ((state_t *) block, RoundKey, Nr);
 }

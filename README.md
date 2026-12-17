@@ -32,4 +32,4 @@ Usage: reimagine <infile> [<outfile>] <options>
 `reimagine kernel.macho kernelcache.lzss -c -r`
 
 ## Building
-`make` (requires OpenSSL and zlib development libraries)
+`make`

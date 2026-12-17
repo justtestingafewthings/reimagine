@@ -5,14 +5,14 @@
 #include "payloads/24kpwn_s5l8920.h"
 #include "payloads/24kpwn_s5l8920_srom.h"
 #include "kcache.h"
+#include "aes.h"
+#include "sha.h"
 #include <ctype.h>
 #include <limits.h>
-#include <openssl/evp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <zlib.h>
 
 typedef struct {
   unsigned char *p;
@@ -156,7 +156,7 @@ static int parse(const Blob *b, Image *m) {
 }
 static void hexhash(const unsigned char *p, size_t n, char out[65]) {
   unsigned char d[32];
-  EVP_Digest(p, n, d, NULL, EVP_sha256(), NULL);
+  sha256(p, n, d);
   for (int i = 0; i < 32; i++)
     sprintf(out + 2 * i, "%02x", d[i]);
   out[64] = 0;
@@ -277,18 +277,8 @@ static int decrypt_bytes(unsigned char *p, size_t n, const unsigned char *key,
                          size_t key_size, const unsigned char iv[16]) {
   if (n % 16 || (key_size != 16 && key_size != 24 && key_size != 32))
     return fail("invalid AES-CBC input");
-  const EVP_CIPHER *cipher = key_size == 16   ? EVP_aes_128_cbc()
-                             : key_size == 24 ? EVP_aes_192_cbc()
-                                              : EVP_aes_256_cbc();
-  EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
-  int a = 0, z = 0,
-      ok = ctx && n <= INT_MAX &&
-           EVP_DecryptInit_ex(ctx, cipher, NULL, key, iv) &&
-           EVP_CIPHER_CTX_set_padding(ctx, 0) &&
-           EVP_DecryptUpdate(ctx, p, &a, p, (int)n) &&
-           EVP_DecryptFinal_ex(ctx, p + a, &z);
-  EVP_CIPHER_CTX_free(ctx);
-  return ok && a + z == (int)n ? 0 : fail("AES decryption failed");
+  aes_cbc_decrypt(key, (int)key_size * 8, iv, p, n);
+  return 0;
 }
 static int decrypt_hex(unsigned char *p, size_t n, const char *keyhex,
                        const char *ivhex) {
@@ -305,18 +295,8 @@ static int encrypt_hex(unsigned char *p, size_t n, const char *keyhex,
       unhex(ivhex, iv, &iv_size, sizeof(iv)) || iv_size != 16 ||
       (key_size != 16 && key_size != 24 && key_size != 32) || n % 16)
     return fail("encryption requires a valid IV and AES key and block input");
-  const EVP_CIPHER *cipher = key_size == 16   ? EVP_aes_128_cbc()
-                             : key_size == 24 ? EVP_aes_192_cbc()
-                                              : EVP_aes_256_cbc();
-  EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
-  int a = 0, z = 0,
-      ok = ctx && n <= INT_MAX &&
-           EVP_EncryptInit_ex(ctx, cipher, NULL, key, iv) &&
-           EVP_CIPHER_CTX_set_padding(ctx, 0) &&
-           EVP_EncryptUpdate(ctx, p, &a, p, (int)n) &&
-           EVP_EncryptFinal_ex(ctx, p + a, &z);
-  EVP_CIPHER_CTX_free(ctx);
-  return ok && a + z == (int)n ? 0 : fail("AES encryption failed");
+  aes_cbc_encrypt(key, (int)key_size * 8, iv, p, n);
+  return 0;
 }
 
 static int unwrap_kbag(const Blob *b, const Image *m, Img3Options *options) {
@@ -456,7 +436,7 @@ static int replace_img2(const Blob *b, const unsigned char *payload, size_t n,
   memcpy(out->p + 0x400, payload, n);
   wr(out->p + 16, (uint32_t)n);
   wr(out->p + 20, (uint32_t)n);
-  wr(out->p + 0x64, (uint32_t)crc32(0, out->p, 0x64));
+  wr(out->p + 0x64, crc32_iso(out->p, 0x64));
   return 0;
 }
 static int replace_img1(const Blob *b, const unsigned char *payload, size_t n,
@@ -475,28 +455,10 @@ static int replace_img1(const Blob *b, const unsigned char *payload, size_t n,
   wr(out->p + 12, (uint32_t)n);
   wr(out->p + 16, (uint32_t)n);
   wr(out->p + 20, (uint32_t)n + 0x80);
-  unsigned char digest[20], block[16];
-  if (!EVP_Digest(out->p, 0x40, digest, NULL, EVP_sha1(), NULL)) {
-    free(out->p);
-    out->p = NULL;
-    return fail("IMG1 header digest failed");
-  }
-  EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
-  int written = 0, final = 0;
-  if (!ctx ||
-      !EVP_EncryptInit_ex(ctx, EVP_aes_128_ecb(), NULL, s5l8900_key_837,
-                          NULL) ||
-      !EVP_CIPHER_CTX_set_padding(ctx, 0) ||
-      !EVP_EncryptUpdate(ctx, block, &written, digest, 16) ||
-      !EVP_EncryptFinal_ex(ctx, block + written, &final) ||
-      written + final != 16) {
-    EVP_CIPHER_CTX_free(ctx);
-    free(out->p);
-    out->p = NULL;
-    return fail("IMG1 header signature failed");
-  }
-  EVP_CIPHER_CTX_free(ctx);
-  memcpy(out->p + 0x40, block, 16);
+  unsigned char digest[20];
+  sha1(out->p, 0x40, digest);
+  aes_ecb_encrypt(s5l8900_key_837, 128, digest);
+  memcpy(out->p + 0x40, digest, 16);
   memcpy(out->p + 0x800, payload, n);
   memcpy(out->p + 0x800 + n, p + 0x800 + sig, footer);
   return 0;
