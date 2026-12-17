@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y clang libssl-dev zlib1g-dev
+        run: sudo apt-get update && sudo apt-get install -y clang
 
       - name: Compile
         run: |
@@ -51,3 +51,31 @@ jobs:
           gh release edit latest \
             --title "Latest" \
             --target ${{ github.sha }} -R ${{ github.repository }}
+
+  macos:
+    name: macos
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compile
+        run: |
+          make CC="clang -arch x86_64 -arch arm64 -mmacosx-version-min=10.13"
+          mkdir bin
+          mv reimagine bin/
+
+      - name: Zip reimagine
+        run: zip -r reimagine_macos.zip bin/
+
+      - name: Update latest release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view latest -R ${{ github.repository }} >/dev/null 2>&1 ||
+            gh release create latest --title "Latest" --notes "" -R ${{ github.repository }} ||
+            gh release view latest -R ${{ github.repository }} >/dev/null
+
+          gh release upload latest \
+            reimagine_macos.zip \
+            --clobber -R ${{ github.repository }}
