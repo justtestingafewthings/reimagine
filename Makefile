@@ -11,7 +11,7 @@ PAYLOADS= 24kpwn_s5l8920 24kpwn_s5l8720
 SROMS= s5l8920 s5l8720
 
 reimagine: $(OBJECTS)
-	$(CC) $(OBJECTS) -o reimagine -lcrypto -lz
+	$(CC) $(OBJECTS) -o reimagine $(LDFLAGS) -lcrypto -lz
 
 %.o: %.c
 	$(CC) $(CFLAGS) $<
