@@ -380,30 +380,34 @@ int main(int argc, char *argv[]) {
   if (modern != -2) return modern;
 
   if (argc < 3) {
+    static const char *const help[][2] = {
+      {"-iv <iv>", "set IV for decryption"},
+      {"-k <key>", "set key for decryption"},
+      {"-ivk <ivkey>", "set IV and key as one hex string"},
+      {"-d, --dump", "print tag names and hexdump their content"},
+      {"", "(must be used on the decrypted file)"},
+      {"-l, --list", "list tags present in file"},
+      {"-b, --kbags", "print kbags"},
+      {"-r, --raw", "extract container payload to <outfile>"},
+      {"-x, --decompress", "decompress LZSS compressed kernelcache"},
+      {"-c, --compress", "LZSS compress an uncompressed kernelcache"},
+      {"--inspect", "print IMG1/IMG2/IMG3 metadata as JSON"},
+      {"--gid <key>", "decrypt IMG3 with a hex GID key"},
+      {"--8930-gid", "decrypt IMG3 with the S5L8930 GID key"},
+      {"--pseudo-gid", "decrypt IMG3 with the pseudo-GID (AES-128 KBAG)"},
+      {"--print-ivkey", "print the derived IV and key as one hex string"},
+      {"--pwnage", "apply the pwnage 2.0 IMG1 certificate overflow"},
+      {"--redirect <addr>", "pwnage overflow redirect (default 0x200057ec)"},
+      {"--24kpwn <n88|n72>", "build a 24Kpwn LLB (needs -t)"},
+      {"-t, --template <file>", "repack with a container or LZSS template"},
+      {"--rootfs-key <rootfs>", "derive the vfdecrypt key of the <rootfs> DMG from"},
+      {"", "<infile>, its restore ramdisk (raw DMG or IMG3)"},
+      {"--platform <name>", "platform for --rootfs-key, e.g. s5l8940x or s7002"},
+      {"", "(default: try every known platform)"},
+    };
     printf("Usage: %s <infile> [<outfile>] <options>\n", argv[0]);
-    printf("\t-iv <iv>\t\tset iv for decryption\n");
-    printf("\t-k <key>\t\tset key for decryption\n");
-    printf("\t-ivk <ivkey>\t\tset ivkey for decryption\n");
-    printf("\t-d, --dump\t\tprint tag names and hexdump their content\n");
-    printf("\t\t\t\t(Note: this option must be used on the decrypted file)\n");
-    printf("\t-l, --list\t\tlist tags present in file\n");
-    printf("\t-b, --kbags\t\tprint kbags\n");
-    printf("\t-r, --raw\t\textract container payload to <outfile>\n");
-    printf("\t-x, --decompress\tdecompress LZSS compressed kernelcache\n");
-    printf("\t-c, --compress\t\tLZSS compress an uncompressed kernelcache\n");
-    printf("\t--inspect\t\tprint IMG1/IMG2/IMG3 metadata as JSON\n");
-    printf("\t--gid <key>\t\tdecrypt IMG3 with a hex GID key\n");
-    printf("\t--8930-gid\t\tdecrypt IMG3 with the S5L8930 GID key\n");
-    printf("\t--pseudo-gid\t\tdecrypt IMG3 with the pseudo-GID (AES-128 KBAG)\n");
-    printf("\t--print-ivkey\t\tprint the derived IV and key as one hex string\n");
-    printf("\t--pwnage\t\tapply the pwnage 2.0 IMG1 certificate overflow\n");
-    printf("\t--redirect <addr>\tpwnage overflow redirect (default 0x200057ec)\n");
-    printf("\t--24kpwn <n88|n72>\tbuild a 24Kpwn LLB (needs -t)\n");
-    printf("\t-t, --template <file>\trepack with a container or LZSS template\n");
-    printf("\t--rootfs-key <rootfs.dmg>\tderive the rootfs vfdecrypt key from <infile>,\n");
-    printf("\t\t\t\tthe restore ramdisk (raw DMG, or IMG3 with -iv/-k/--gid)\n");
-    printf("\t--platform <name>\tasr platform for --rootfs-key, e.g. s5l8940x or s7002\n");
-    printf("\t\t\t\t(default: try every known platform)\n");
+    for (size_t i = 0; i < sizeof(help) / sizeof(help[0]); i++)
+      printf("  %-24s%s\n", help[i][0], help[i][1]);
     return -1;
   }
 

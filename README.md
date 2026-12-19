@@ -3,28 +3,29 @@ This tool inspects, extracts, and repacks IMG1, IMG2, and IMG3 components. It al
 
 ```
 Usage: reimagine <infile> [<outfile>] <options>
-	-iv <IV>		set IV for decryption
-	-k <key>		set key for decryption
-	-ivk <ivkey>		set ivkey for decryption
-	-d, --dump		print tag names and hexdump their content
-				(Note: this option must be used on the decrypted file)
-	-l, --list		list tags present in file
-	-b, --kbags		print kbags
-	-r, --raw		extract container payload to <outfile>
-	-x, --decompress	decompress LZSS compressed kernelcache
-	-c, --compress		LZSS compress an uncompressed kernelcache
-	--inspect		print IMG1/IMG2/IMG3 metadata as JSON
-	--gid <key>		decrypt IMG3 with a hex GID key
-	--8930-gid		decrypt IMG3 with the S5L8930 GID key
-	--pseudo-gid		decrypt IMG3 with the pseudo-GID (AES-128 KBAG)
-	--print-ivkey		print the derived IV and key as one hex string
-	--pwnage		apply the pwnage 2.0 IMG1 certificate overflow
-	--24kpwn <n88|n72>	build a 24Kpwn LLB (needs -t)
-	-t, --template <file>	repack with a container or LZSS template
-	--rootfs-key <rootfs.dmg>	derive the rootfs vfdecrypt key from <infile>,
-				the restore ramdisk (raw DMG, or IMG3 with -iv/-k/--gid)
-	--platform <name>	asr platform for --rootfs-key, e.g. s5l8940x or s7002
-				(default: try every known platform)
+  -iv <iv>                set IV for decryption
+  -k <key>                set key for decryption
+  -ivk <ivkey>            set IV and key as one hex string
+  -d, --dump              print tag names and hexdump their content
+                          (must be used on the decrypted file)
+  -l, --list              list tags present in file
+  -b, --kbags             print kbags
+  -r, --raw               extract container payload to <outfile>
+  -x, --decompress        decompress LZSS compressed kernelcache
+  -c, --compress          LZSS compress an uncompressed kernelcache
+  --inspect               print IMG1/IMG2/IMG3 metadata as JSON
+  --gid <key>             decrypt IMG3 with a hex GID key
+  --8930-gid              decrypt IMG3 with the S5L8930 GID key
+  --pseudo-gid            decrypt IMG3 with the pseudo-GID (AES-128 KBAG)
+  --print-ivkey           print the derived IV and key as one hex string
+  --pwnage                apply the pwnage 2.0 IMG1 certificate overflow
+  --redirect <addr>       pwnage overflow redirect (default 0x200057ec)
+  --24kpwn <n88|n72>      build a 24Kpwn LLB (needs -t)
+  -t, --template <file>   repack with a container or LZSS template
+  --rootfs-key <rootfs>   derive the vfdecrypt key of the <rootfs> DMG from
+                          <infile>, its restore ramdisk (raw DMG or IMG3)
+  --platform <name>       platform for --rootfs-key, e.g. s5l8940x or s7002
+                          (default: try every known platform)
 ```
 
 ## Example usage
