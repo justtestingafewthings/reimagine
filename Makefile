@@ -1,8 +1,12 @@
 CC=clang
 
-CFLAGS= -O2 -c -pipe -Wall -Wno-multichar -Wno-unused-function -Wno-pointer-to-int-cast -Wno-int-conversion -Wno-int-to-pointer-cast -std=c99
+DEFS= -DLODEPNG_NO_COMPILE_CPP -DLODEPNG_NO_COMPILE_DISK
+CFLAGS= -O2 -c -pipe -Wall -std=c99 -MMD -MP $(DEFS)
+VENDOR_CFLAGS= -O2 -c -pipe -w -std=c99 -MMD -MP $(DEFS) -Ivendor -Ivendor/bearssl/inc -Ivendor/bearssl/src
 
-OBJECTS= main.o helper.o image3.o util.o kcache.o aes.o des.o sha.o asr.o container.o
+OBJECTS= main.o helper.o lzss.o aes.o des.o sha.o asr.o container.o \
+	common.o cli.o codec.o der.o dt.o ibootim.o img3.o img4.o img4edit.o keys.o nor.o plist.o verify.o
+VENDOR_OBJECTS= $(patsubst %.c,%.o,$(wildcard vendor/*.c vendor/lzfse/*.c vendor/bearssl/src/*.c))
 
 AS32 ?= arm-none-eabi-as
 OC32 ?= arm-none-eabi-objcopy
@@ -10,17 +14,16 @@ AS32FLAGS ?= -march=armv6t2
 PAYLOADS= 24kpwn_s5l8920 24kpwn_s5l8720
 SROMS= s5l8920 s5l8720
 
-reimagine: $(OBJECTS)
-	$(CC) $(OBJECTS) -o reimagine $(LDFLAGS)
+reimagine: $(OBJECTS) $(VENDOR_OBJECTS)
+	$(CC) $(OBJECTS) $(VENDOR_OBJECTS) -o reimagine $(LDFLAGS)
+
+vendor/%.o: vendor/%.c
+	$(CC) $(VENDOR_CFLAGS) $< -o $@
 
 %.o: %.c
-	$(CC) $(CFLAGS) $<
+	$(CC) $(CFLAGS) $< -o $@
 
-main.o container.o: container.h
-asr.o container.o: asr.h
-asr.o des.o: des.h
-asr.o sha.o container.o: sha.h
-container.o: payloads/24kpwn_s5l8920.h payloads/24kpwn_s5l8920_srom.h payloads/24kpwn_s5l8720_srom.h
+-include $(OBJECTS:.o=.d) $(VENDOR_OBJECTS:.o=.d)
 
 .PHONY: payloads
 payloads:
@@ -43,4 +46,4 @@ payloads:
 	done
 
 clean:
-	rm -f *.o reimagine payloads/*.o
+	rm -f $(OBJECTS) $(VENDOR_OBJECTS) $(OBJECTS:.o=.d) $(VENDOR_OBJECTS:.o=.d) reimagine payloads/*.o

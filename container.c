@@ -1,12 +1,14 @@
 /* Container operations shared by IMG1, IMG2 and IMG3. */
 #include "container.h"
+#include "common.h"
 #include "payloads/24kpwn_s5l8720.h"
 #include "payloads/24kpwn_s5l8720_srom.h"
 #include "payloads/24kpwn_s5l8920.h"
 #include "payloads/24kpwn_s5l8920_srom.h"
-#include "kcache.h"
+#include "codec.h"
 #include "aes.h"
 #include "asr.h"
+#include "img4.h"
 #include "sha.h"
 #include <ctype.h>
 #include <limits.h>
@@ -15,16 +17,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct {
-  unsigned char *p;
-  size_t n;
-} Blob;
-typedef struct {
-  int format, encrypted, encryption;
-  size_t off, size, header;
-  uint32_t name;
-  size_t fields[128][3], count;
-} Image;
 /* S5L8900 key 0x837, shared by encrypted 8900/IMG2 firmware images. */
 static const unsigned char s5l8900_key_837[16] = {
     0x18, 0x84, 0x58, 0xa6, 0xd1, 0x50, 0x34, 0xdf,
@@ -42,52 +34,7 @@ static const Gid pseudo_gid = {
             0xce, 0x77, 0xab, 0xd4, 0x9d, 0xd9, 0x55, 0xb3},
     .size = 16, .pseudo = 1};
 
-static uint32_t rd(const unsigned char *p) {
-  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
-         ((uint32_t)p[3] << 24);
-}
-static void wr(unsigned char *p, uint32_t v) {
-  for (int i = 0; i < 4; i++)
-    p[i] = (unsigned char)(v >> (8 * i));
-}
-static int fail(const char *s) {
-  fprintf(stderr, "reimagine: %s\n", s);
-  return 1;
-}
-static int read_blob(const char *path, Blob *b) {
-  FILE *f = fopen(path, "rb");
-  long n;
-  if (!f)
-    return fail("cannot open input");
-  if (fseek(f, 0, SEEK_END) || (n = ftell(f)) < 0 || fseek(f, 0, SEEK_SET)) {
-    fclose(f);
-    return fail("cannot size input");
-  }
-  b->n = (size_t)n;
-  b->p = malloc(b->n ? b->n : 1);
-  if (!b->p) {
-    fclose(f);
-    return fail("out of memory");
-  }
-  if (fread(b->p, 1, b->n, f) != b->n) {
-    fclose(f);
-    free(b->p);
-    b->p = NULL;
-    return fail("cannot read input");
-  }
-  fclose(f);
-  return 0;
-}
-static int write_blob(const char *path, const unsigned char *p, size_t n) {
-  FILE *f = fopen(path, "wb");
-  if (!f)
-    return fail("cannot open output");
-  int bad = fwrite(p, 1, n, f) != n;
-  if (fclose(f) != 0)
-    bad = 1;
-  return bad ? fail("cannot write output") : 0;
-}
-static int parse(const Blob *b, Image *m) {
+static int parse_image(const Blob *b, Image *m, int lenient) {
   memset(m, 0, sizeof(*m));
   const unsigned char *p = b->p;
   size_t n = b->n;
@@ -120,41 +67,47 @@ static int parse(const Blob *b, Image *m) {
     return 0;
   }
   if (n >= 4 && !memcmp(p, "3gmI", 4)) {
-    if (n < 20 || rd(p + 4) != n || rd(p + 8) != n - 20 || rd(p + 12) > n - 20)
+    if (n < 20)
+      return fail("invalid IMG3 header");
+    size_t total = rd(p + 4), data = rd(p + 8);
+    if (lenient ? total < 20 || total > n || data > total - 20
+                : total != n || data != n - 20 || rd(p + 12) > n - 20)
       return fail("invalid IMG3 header");
     m->format = 3;
     m->encryption = 5;
     m->name = rd(p + 16);
-    size_t pos = 20, data_count = 0;
-    while (pos < n) {
-      if (n - pos < 12 || m->count >= 128)
+    size_t pos = 20, data_count = 0, end = lenient ? 20 + data : n;
+    n = total;
+    while (pos < end) {
+      if (end - pos < 12 || m->count >= 128)
         return fail("invalid IMG3 tags");
       size_t len = rd(p + pos + 4), sz = rd(p + pos + 8);
-      if (len < 12 || len > n - pos || sz > len - 12)
+      if (len < 12 || len > n - pos || sz > len - 12 || sz > end - pos - 12)
         return fail("invalid IMG3 tag bounds");
       m->fields[m->count][0] = pos;
       m->fields[m->count][1] = len;
       m->fields[m->count++][2] = sz;
-      if (!memcmp(p + pos, "ATAD", 4)) {
+      if (!memcmp(p + pos, "ATAD", 4) && !data_count++) {
         m->off = pos + 12;
         m->size = sz;
-        data_count++;
       }
       if (!memcmp(p + pos, "GABK", 4)) {
         if (sz < 8)
-          return fail("truncated IMG3 keybag");
+          return fail("truncated IMG3 kbag");
         if (rd(p + pos + 12) == 1)
           m->encrypted = 1;
       }
       pos += len;
     }
-    if (data_count != 1)
+    if (data_count != 1 && !lenient)
       return fail("IMG3 requires one DATA tag");
     m->header = 20;
     return 0;
   }
   return fail("unsupported container magic");
 }
+static int parse(const Blob *b, Image *m) { return parse_image(b, m, 0); }
+
 static void hexhash(const unsigned char *p, size_t n, char out[65]) {
   unsigned char d[32];
   sha256(p, n, d);
@@ -225,39 +178,20 @@ static int inspect(const Blob *b, const Image *m) {
   }
   printf("],\"keybags\":[");
   int first = 1;
+  Img3Kbag bag;
   for (size_t i = 0; i < m->count; i++) {
-    size_t pos = m->fields[i][0], size = m->fields[i][2];
-    if (memcmp(p + pos, "GABK", 4))
+    int status = img3_kbag(b, m, i, &bag);
+    if (status < 0)
       continue;
-    unsigned int state = rd(p + pos + 12), bits = rd(p + pos + 16);
-    size_t length = 16 + bits / 8;
-    if ((bits != 128 && bits != 192 && bits != 256) ||
-        size < 8 + length)
-      return fail("invalid IMG3 keybag");
+    if (status)
+      return fail("invalid IMG3 kbag");
     printf("%s{\"state\":%u,\"bits\":%u,\"data\":\"",
-           first ? "" : ",", state, bits);
-    for (size_t j = 0; j < length; j++)
-      printf("%02x", p[pos + 20 + j]);
+           first ? "" : ",", bag.state, bag.bits);
+    print_hex(bag.data, bag.plain_n);
     printf("\"}");
     first = 0;
   }
   puts("]}");
-  return 0;
-}
-static int unhex(const char *s, unsigned char *p, size_t *n, size_t max) {
-  size_t len = strlen(s);
-  if (len % 2 || len / 2 > max)
-    return 1;
-  for (size_t i = 0; i < len / 2; i++) {
-    if (!isxdigit((unsigned char)s[2 * i]) ||
-        !isxdigit((unsigned char)s[2 * i + 1]))
-      return 1;
-    unsigned int x;
-    if (sscanf(s + 2 * i, "%2x", &x) != 1)
-      return 1;
-    p[i] = (unsigned char)x;
-  }
-  *n = len / 2;
   return 0;
 }
 static int parse_aes_key(const char *hex, unsigned char key[32], size_t *size) {
@@ -300,56 +234,62 @@ static int encrypt_hex(unsigned char *p, size_t n, const char *keyhex,
   return 0;
 }
 
+int img3_kbag(const Blob *file, const Image *image, size_t i, Img3Kbag *out) {
+  const unsigned char *tag = file->p + image->fields[i][0];
+  size_t n = image->fields[i][2];
+  if (memcmp(tag, "GABK", 4))
+    return -1;
+  if (n < 8)
+    return 1;
+  out->state = rd(tag + 12);
+  out->bits = rd(tag + 16);
+  out->data = tag + 20;
+  out->avail = n - 8;
+  out->plain_n = 16 + out->bits / 8;
+  out->wrapped_n = (out->plain_n + 15) & ~(size_t)15;
+  return (out->bits != 128 && out->bits != 192 && out->bits != 256) ||
+         out->avail < out->plain_n;
+}
+
 static int unwrap_kbag(const Blob *b, const Image *m, Img3Options *options) {
   const Gid *gid = &options->gid;
   if (m->format != 3 || !m->encrypted)
     return fail("GID decryption requires an encrypted IMG3");
+  Img3Kbag bag;
   for (size_t i = 0; i < m->count; i++) {
-    size_t pos = m->fields[i][0], size = m->fields[i][2];
-    if (memcmp(b->p + pos, "GABK", 4) || rd(b->p + pos + 12) != 1)
+    if (img3_kbag(b, m, i, &bag) || bag.state != 1 ||
+        (gid->pseudo && bag.bits != 128) || bag.wrapped_n > bag.avail)
       continue;
-    uint32_t bits = rd(b->p + pos + 16);
-    if ((bits != 128 && bits != 192 && bits != 256) ||
-        (gid->pseudo && bits != 128))
-      continue;
-    /* The IV and payload key are wrapped together in whole CBC blocks. */
-    size_t length = (16 + bits / 8 + 15) & ~(size_t)15;
-    if (size < 8 + length)
-      continue;
-    memcpy(options->ivkey, b->p + pos + 20, length);
-    if (decrypt_bytes(options->ivkey, length, gid->key, gid->size, zero_iv))
+    memcpy(options->ivkey, bag.data, bag.wrapped_n);
+    if (decrypt_bytes(options->ivkey, bag.wrapped_n, gid->key, gid->size,
+                      zero_iv))
       return 1;
-    options->key_size = bits / 8;
+    options->key_size = bag.bits / 8;
     return 0;
   }
-  return fail(gid->pseudo ? "pseudo-GID requires a production AES-128 KBAG"
-                          : "GID requires a valid production KBAG");
+  return fail(gid->pseudo ? "pseudo-GID requires a production AES-128 kbag"
+                          : "GID requires a valid production kbag");
 }
 
-int img3_unwrap_key(void *data, size_t size, Img3Options *options) {
-  Blob input = {data, size};
-  Image image;
-  return parse(&input, &image) || unwrap_kbag(&input, &image, options);
+int img3_unwrap_key(const Blob *file, const Image *image,
+                    Img3Options *options) {
+  return unwrap_kbag(file, image, options);
 }
 
 static int decompress_kernel(const unsigned char *p, size_t n, Blob *out) {
-  if (n < 0x180 || memcmp(p, "complzss", 8))
+  if (codec_detect(p, n) != CODEC_LZSS)
     return fail("invalid compressed kernel");
-  size_t compressed = ((size_t)p[16] << 24) | ((size_t)p[17] << 16) |
-                      ((size_t)p[18] << 8) | p[19];
-  int size = 0;
-  if (compressed > n - 0x180 ||
-      kcache_decompress_kernel((void *)p, NULL, &size) || size <= 0)
-    return fail("invalid compressed kernel");
-  out->n = (size_t)size;
-  out->p = malloc(out->n);
-  if (!out->p)
-    return fail("out of memory");
-  if (kcache_decompress_kernel((void *)p, out->p, &size)) {
-    free(out->p);
-    out->p = NULL;
-    return fail("kernel decompression failed");
+  return codec_decode(p, n, 0, out, NULL);
+}
+
+static int compress_kernel(const unsigned char *p, size_t n, Blob *out) {
+  Buf packed = {0};
+  if (codec_encode(CODEC_LZSS, p, n, NULL, NULL, &packed)) {
+    buf_free(&packed);
+    return fail("kernel compression failed");
   }
+  out->p = packed.p;
+  out->n = packed.n;
   return 0;
 }
 
@@ -555,14 +495,10 @@ static int replace(const Blob *b, const Image *m, const Blob *raw,
       payload_size = inner.n;
     } else if (original_size >= 8 && !memcmp(original, "complzss", 8) &&
                !(payload_size >= 8 && !memcmp(payload, "complzss", 8))) {
-      int encoded_size = 0;
-      if (raw->n > INT_MAX ||
-          kcache_compress_kernel(raw->p, (int)raw->n, (void **)&packed.p,
-                                 &encoded_size)) {
-        result = fail("kernel compression failed");
+      if (compress_kernel(raw->p, raw->n, &packed)) {
+        result = 1;
         goto done;
       }
-      packed.n = (size_t)encoded_size;
       if (m->format == 1 && original_size >= 0x180) {
         size_t extent = 0x180 + ((size_t)original[16] << 24) +
                         ((size_t)original[17] << 16) +
@@ -600,7 +536,7 @@ done:
   free(out.p);
   return result;
 }
-static int container_inspect(const char *source) {
+int container_inspect(const char *source) {
   Blob input = {0};
   Image image;
   if (read_blob(source, &input))
@@ -612,7 +548,7 @@ static int container_inspect(const char *source) {
   return result;
 }
 
-static int container_extract(const char *source, const char *output,
+int container_extract(const char *source, const char *output,
                              Img3Options *options, int decompress) {
   Blob input = {0};
   Image image;
@@ -625,7 +561,7 @@ static int container_extract(const char *source, const char *output,
   return result;
 }
 
-static int container_replace(const char *source, const char *payload,
+int container_replace(const char *source, const char *payload,
                              const char *output, const char *key,
                              const char *iv) {
   Blob input = {0}, raw = {0};
@@ -642,8 +578,8 @@ static int container_replace(const char *source, const char *payload,
   return result;
 }
 
-/* 0x200057ec forces verify-success; a resident installer passes its own entry. */
-#define PWNAGE_DEFAULT_REDIRECT 0x200057ecU
+/* The default redirect, 0x200057ec, forces verify-success; a resident
+   installer passes its own entry. */
 
 static void pwnage_tail(unsigned char t[0x54], uint32_t redirect) {
   memset(t, 0, 0x54);
@@ -681,7 +617,7 @@ static int pwnage_classify(const Blob *b, const Image *m, size_t *cert_start,
 }
 
 /* Overflow the IMG1 certificate: 0x54-byte tail and two flipped length bytes. */
-static int container_pwnage(const char *source, const char *output,
+int container_pwnage(const char *source, const char *output,
                             uint32_t redirect) {
   Blob input = {0}, tmpl = {0}, out = {0};
   Image image;
@@ -750,7 +686,7 @@ static const K24Device *k24_lookup(const char *board) {
 }
 
 /* 24Kpwn (0x24000 segment overflow). Port of ipwndfu image3_24Kpwn.exploit(). */
-static int container_24kpwn(const char *templatePath, const char *payloadPath,
+int container_24kpwn(const char *templatePath, const char *payloadPath,
                             const char *output, const char *key, const char *iv,
                             const char *board) {
   const K24Device *dev = k24_lookup(board);
@@ -886,7 +822,7 @@ static int apply_kernel_template(const Blob *source, Blob *encoded,
   return 0;
 }
 
-static int kernel_transform(const char *source, const char *destination,
+int container_kernel(const char *source, const char *destination,
                             int compress, const char *template) {
   Blob input = {0}, output = {0}, stock = {0};
   size_t trailer_bytes = 0;
@@ -894,12 +830,7 @@ static int kernel_transform(const char *source, const char *destination,
     return 1;
   int result = 0;
   if (compress) {
-    int size = 0;
-    if (input.n > INT_MAX || kcache_compress_kernel(input.p, (int)input.n,
-                                                    (void **)&output.p, &size))
-      result = fail("kernel compression failed");
-    else
-      output.n = (size_t)size;
+    result = compress_kernel(input.p, input.n, &output);
   } else {
     result = decompress_kernel(input.p, input.n, &output);
   }
@@ -924,15 +855,6 @@ static int is_container(const unsigned char *p, size_t n) {
                     !memcmp(p, "3gmI", 4));
 }
 
-static int is_im4p(const Blob *b) {
-  if (b->n < 16 || b->p[0] != 0x30)
-    return 0;
-  for (int i = 0; i <= 12; i++)
-    if (!memcmp(b->p + i, "IM4P", 4))
-      return 1;
-  return 0;
-}
-
 static int rootfs_key_try(const Blob *rd, const AsrRootfs *fs,
                           const char *platform) {
   uint8_t pass[32], key[ASR_MAX_WRAPPED];
@@ -946,7 +868,7 @@ static int rootfs_key_try(const Blob *rd, const AsrRootfs *fs,
   return 1;
 }
 
-static int container_rootfs_key(const char *source, const char *rootfs,
+int container_rootfs_key(const char *source, const char *rootfs,
                                 const char *platform, Img3Options *options) {
   Blob input = {0}, rd = {0};
   AsrRootfs fs;
@@ -957,9 +879,24 @@ static int container_rootfs_key(const char *source, const char *rootfs,
     Image image;
     if (parse(&input, &image) || decode(&input, &image, options, 0, &rd))
       goto out;
-  } else if (is_im4p(&input)) {
-    fail("IM4P ramdisks must be decrypted and extracted to a raw DMG first");
-    goto out;
+  } else if (img4_magic(input.p, input.n)) {
+    Img4 img;
+    if (img4_parse(input.p, input.n, &img) || !img.has_im4p)
+      goto out;
+    if (img.im4p.keybag && !options->key_size) {
+      fail("encrypted IM4P ramdisk requires -iv and -k");
+      goto out;
+    }
+    rd.n = img.im4p.data_n;
+    rd.p = malloc(rd.n ? rd.n : 1);
+    if (!rd.p) {
+      fail("out of memory");
+      goto out;
+    }
+    memcpy(rd.p, img.im4p.data, rd.n);
+    if (img.im4p.keybag)
+      aes_cbc_decrypt(options->ivkey + 16, (int)options->key_size * 8,
+                      options->ivkey, rd.p, rd.n & ~(size_t)15);
   } else {
     rd = input;
     input.p = NULL;
@@ -1000,8 +937,7 @@ out:
   return !found;
 }
 
-/* 1 for an IMG1/IMG2/IMG3 file, 0 for anything else, -1 if unreadable. */
-static int container_magic(const char *path) {
+int container_magic(const char *path) {
   unsigned char magic[4];
   FILE *f = fopen(path, "rb");
   if (!f)
@@ -1011,205 +947,37 @@ static int container_magic(const char *path) {
   return is_container(magic, count);
 }
 
-static int cli_error(const char *message) {
-  fprintf(stderr, "reimagine: %s\n", message);
-  return 1;
+int container_is(const unsigned char *p, size_t n) { return is_container(p, n); }
+
+int container_parse(const Blob *b, Image *m) { return parse(b, m); }
+
+int container_parse_lenient(const Blob *b, Image *m) {
+  if (b->n < 4 || memcmp(b->p, "3gmI", 4))
+    return fail("not an IMG3 file");
+  return parse_image(b, m, 1);
 }
 
-int container_cli(int argc, char **argv, Img3Options *options) {
-  if (argc < 2)
-    return -2;
-  const char *source = argv[1];
-  const char *output = argc > 2 && argv[2][0] != '-' ? argv[2] : NULL;
-  const char *template = NULL, *key_hex = NULL, *iv_hex = NULL;
-  const char *unknown = NULL, *device = NULL, *redirect_hex = NULL;
-  const char *rootfs = NULL, *platform = NULL;
-  char combined_iv[33] = {0};
-  int inspect = 0, raw = 0, compress = 0, decompress = 0;
-  Gid *gid = NULL;
-  int legacy = 0, pwnage = 0, k24 = 0;
+int container_decode(const Blob *b, const Image *m, Img3Options *options,
+                     int decompress, Blob *out) {
+  return decode(b, m, options, decompress, out);
+}
 
-  for (int i = output ? 3 : 2; i < argc; i++) {
-    if (!strcmp(argv[i], "--inspect"))
-      inspect = 1;
-    else if (!strcmp(argv[i], "--pwnage"))
-      pwnage = 1;
-    else if (!strcmp(argv[i], "--redirect")) {
-      if (i + 1 == argc)
-        return cli_error("--redirect requires a hex address");
-      redirect_hex = argv[++i];
-    }
-    else if (!strcmp(argv[i], "--rootfs-key") || !strcmp(argv[i], "--platform")) {
-      int is_rootfs = !strcmp(argv[i], "--rootfs-key");
-      if (i + 1 == argc)
-        return cli_error(is_rootfs ? "--rootfs-key requires a rootfs DMG"
-                                   : "--platform requires a platform name");
-      if (is_rootfs)
-        rootfs = argv[++i];
-      else
-        platform = argv[++i];
-    }
-    else if (!strcmp(argv[i], "--24kpwn")) {
-      k24 = 1;
-      if (i + 1 == argc)
-        return cli_error("--24kpwn requires a board (n88 or n72)");
-      device = argv[++i];
-    } else if (!strcmp(argv[i], "--print-ivkey"))
-      options->print_ivkey = 1;
-    else if (!strcmp(argv[i], "--pseudo-gid") || !strcmp(argv[i], "--gid") ||
-             !strcmp(argv[i], "--8930-gid")) {
-      if (gid)
-        return cli_error("specify only one GID option");
-      gid = &options->gid;
-      if (!strcmp(argv[i], "--pseudo-gid"))
-        *gid = pseudo_gid;
-      else if (!strcmp(argv[i], "--8930-gid"))
-        *gid = s5l8930_gid;
-      else if (i + 1 == argc || parse_aes_key(argv[++i], gid->key, &gid->size))
-        return cli_error("--gid requires a 16-, 24-, or 32-byte hex key");
-    } else if (!strcmp(argv[i], "-t") || !strcmp(argv[i], "--template")) {
-      if (i + 1 == argc)
-        return cli_error("-t/--template requires a template file");
-      template = argv[++i];
-    } else if (!strcmp(argv[i], "--replace")) {
-      return cli_error("use PAYLOAD OUTPUT -t TEMPLATE");
-    } else if (!strcmp(argv[i], "-r") || !strcmp(argv[i], "--raw"))
-      raw = 1;
-    else if (!strcmp(argv[i], "-c") || !strcmp(argv[i], "--compress"))
-      compress = 1;
-    else if (!strcmp(argv[i], "-x") || !strcmp(argv[i], "--decompress"))
-      decompress = 1;
-    else if (!strcmp(argv[i], "-iv") || !strcmp(argv[i], "-k")) {
-      int is_iv = !strcmp(argv[i], "-iv");
-      if (i + 1 == argc)
-        return cli_error(is_iv ? "-iv requires a value"
-                               : "-k requires a value");
-      if (is_iv)
-        iv_hex = argv[++i];
-      else
-        key_hex = argv[++i];
-    } else if (!strcmp(argv[i], "-ivk")) {
-      if (i + 1 == argc)
-        return cli_error("-ivk requires a value");
-      const char *combined = argv[++i];
-      size_t length = strlen(combined);
-      if (length != 64 && length != 80 && length != 96)
-        return cli_error(
-            "-ivk requires a 16-byte IV and 16-, 24-, or 32-byte key");
-      memcpy(combined_iv, combined, 32);
-      iv_hex = combined_iv;
-      key_hex = combined + 32;
-    } else if (!strcmp(argv[i], "-l") || !strcmp(argv[i], "--list") ||
-               !strcmp(argv[i], "-d") || !strcmp(argv[i], "--dump") ||
-               !strcmp(argv[i], "-b") || !strcmp(argv[i], "--kbags") ||
-               !strcmp(argv[i], "-data")) {
-      legacy = 1;
-      if (!strcmp(argv[i], "-data") && i + 1 < argc)
-        i++;
-    } else if (!unknown)
-      unknown = argv[i];
-  }
+int container_repack(const Blob *b, const Image *m, const Blob *raw,
+                     const char *path, const char *key, const char *iv) {
+  return replace(b, m, raw, path, key, iv);
+}
 
-  int container = container_magic(source);
-  if (!container && !legacy && (compress || decompress))
-    raw = 1;
-  if (options->print_ivkey &&
-      (!gid || output || raw || compress || decompress || legacy))
-    return cli_error("--print-ivkey takes only an IMG3 input and a GID option");
-  if (gid && (key_hex || iv_hex))
-    return cli_error("GID decryption cannot be combined with explicit IV or key");
-  int exclusive = inspect || template || pwnage || k24 || rootfs;
-  if (exclusive || gid) {
-    if (unknown) {
-      fprintf(stderr, "reimagine: unknown option: %s\n", unknown);
-      return 1;
-    }
-    if (legacy && exclusive)
-      return cli_error(
-          "new container options cannot be combined with IMG3 tag options");
-  }
-  if (platform && !rootfs)
-    return cli_error("--platform only applies to --rootfs-key");
-  if (rootfs) {
-    if (output || inspect || template || raw || compress || decompress ||
-        pwnage || k24 || redirect_hex || options->print_ivkey)
-      return cli_error("--rootfs-key takes only a RAMDISK, an optional "
-                       "--platform and IMG3 decryption options");
-    if ((key_hex || iv_hex) &&
-        parse_ivkey(key_hex, iv_hex, options->ivkey, &options->key_size))
-      return 1;
-    return container_rootfs_key(source, rootfs, platform, options);
-  }
-  if (k24) {
-    if (!output || !template || !device || !key_hex || !iv_hex ||
-        inspect || raw || compress || decompress || gid || pwnage)
-      return cli_error("--24kpwn <n88|n72> requires PAYLOAD OUTPUT "
-                       "-t TEMPLATE -iv IV -k KEY");
-    return container_24kpwn(template, source, output, key_hex, iv_hex, device);
-  }
-  if (pwnage) {
-    if (!output || inspect || template || raw || compress || decompress ||
-        key_hex || iv_hex || gid)
-      return cli_error("--pwnage requires only INPUT OUTPUT [--redirect ADDR]");
-    uint32_t redirect = PWNAGE_DEFAULT_REDIRECT;
-    if (redirect_hex)
-      redirect = (uint32_t)strtoul(redirect_hex, NULL, 16);
-    return container_pwnage(source, output, redirect);
-  }
-  if (redirect_hex)
-    return cli_error("--redirect only applies to --pwnage");
-  if (inspect) {
-    if (output || template || raw || compress || decompress || key_hex ||
-        iv_hex || gid)
-      return cli_error("--inspect takes only an input file");
-    return container_inspect(source);
-  }
-  if (template) {
-    if (raw && compress && !decompress && output && !key_hex && !iv_hex &&
-        !gid && !unknown)
-      return kernel_transform(source, output, 1, template);
-    if (!output || raw || compress || decompress || gid ||
-        (key_hex == NULL) != (iv_hex == NULL))
-      return cli_error("-t/--template requires PAYLOAD OUTPUT and a template; "
-                       "supply both -iv and -k for encrypted UID images");
-    return container_replace(template, source, output, key_hex, iv_hex);
-  }
-  if ((key_hex || iv_hex) &&
-      parse_ivkey(key_hex, iv_hex, options->ivkey, &options->key_size))
+int container_gid(const char *option, Gid *gid) {
+  if (!strcmp(option, "--pseudo-gid"))
+    *gid = pseudo_gid;
+  else if (!strcmp(option, "--8930-gid"))
+    *gid = s5l8930_gid;
+  else
     return 1;
-  if (raw && compress && decompress)
-    return cli_error("-c and -x cannot be combined");
-  if (!raw || legacy)
-    return -2;
+  return 0;
+}
 
-  if (container < 0)
-    return gid ? cli_error("cannot open input") : -2;
-  if (gid && !container)
-    return cli_error("GID decryption requires an IMG3 input file");
-  if (container && compress)
-    return -2; /* Retain the original IMG3 -c -r behavior. */
-  if (!container && !compress && !decompress)
-    return -2;
-  if (unknown) {
-    fprintf(stderr, "reimagine: unknown option: %s\n", unknown);
-    return 1;
-  }
-  if (!container && (key_hex || iv_hex))
-    return cli_error("raw kernel compression does not use an IV or key");
-
-  char *generated_output = NULL;
-  if (!output) {
-    generated_output = malloc(strlen(source) + 10);
-    if (!generated_output)
-      return cli_error("out of memory");
-    sprintf(generated_output, "%s.%s", source,
-            compress     ? "lzss"
-            : decompress ? "macho"
-                         : "raw");
-    output = generated_output;
-  }
-  int result = container ? container_extract(source, output, options, decompress)
-                         : kernel_transform(source, output, compress, NULL);
-  free(generated_output);
-  return result;
+int container_parse_ivkey(const char *key, const char *iv,
+                          unsigned char ivkey[48], size_t *key_size) {
+  return parse_ivkey(key, iv, ivkey, key_size);
 }

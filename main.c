@@ -18,571 +18,90 @@
  */
 
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
-#include <sys/stat.h>
+#include "cli.h"
 
-#include "aes.h"
-#include "image3.h"
-#include "util.h"
-#include "kcache.h"
-
-#define __target_arm__
-#include "macho.h"
-#undef __target_arm__
-
-#include "helper.h"
-#include "container.h"
-
-#define foreach_chunk(a) for (struct chunk *a = first_chunk; a != NULL; a = a->next)
-
-#define ARM_BRANCH_OPCODE        "\x0e\x00\x00\xea"
-#define OPCODE_LENGTH            4
-
-#define PRINT_MAGIC(a)                  \
-            printf("'%c%c%c%c'",        \
-                    (char)(a >> 24),    \
-                    (char)(a >> 16),    \
-                    (char)(a >> 8),     \
-                    (char)(a))          \
-
-
-/*#define DEBUG*/
-
-#ifdef DEBUG
-#define DEBUG_PRINT(...) do{ fprintf( stderr, __VA_ARGS__ ); } while( 0 )
-#else
-#define DEBUG_PRINT(...) do{ } while ( 0 )
-#endif
-
-char *outfile = NULL;
-char *stitchFile = NULL;
-
-static Img3Options options;
-
-int shouldDump = 0;
-int shouldList = 0;
-int shouldPrintKBags = 0;
-int foundKBAG = 0;
-int invalidKBAG = 0;
-int dumpData = 0;
-int shouldDecompress = 0;
-int shouldCompress = 0;
-
-static inline int round_up(int n, int m) {
-  return (n + m - 1) & ~(m - 1);
-}
-
-struct chunk;
-
-typedef struct chunk {
-  struct chunk *next;
-  void *data;
-  size_t size;
-} chunk;
-
-struct chunk *first_chunk = NULL;
-
-void add_chunk(void *data, size_t size) {
-#ifdef DEBUG
-  uint32_t *magic = data;
-  printf("adding chunk ");
-  PRINT_MAGIC(*magic);
-  printf("\n");
-#endif
-
-  struct chunk *my_chunk = _xmalloc(sizeof(chunk));
-  my_chunk->data = data;
-  my_chunk->size = size;
-  my_chunk->next = NULL;
-
-  if (first_chunk==NULL) {
-    first_chunk = my_chunk;
-    return;
-  }
-
-  struct chunk *a = first_chunk;
-  while (a->next!=NULL)
-    a = a->next;
-
-  a->next = my_chunk;
-}
-
-int verify_data(const uint32_t magic, const void *buffer) {
-
-  switch (magic) {
-    case kImage3TypeiBSS:
-    case kImage3TypeiBEC:
-    case kImage3TypeiBoot:
-    case kImage3TypeiLLB: {
-      if (memcmp(buffer, ARM_BRANCH_OPCODE, OPCODE_LENGTH)) {
-        printf("[W] This doesn't look like ARM image.\n");
-        return 0;
-      }
-      else {
-        printf("[i] This looks like ARM image.\n");
-        return 1;
-      }
-    }
-
-    case kImage3TypeKernel: {
-      uint32_t *ptr = (uint32_t *) buffer;
-
-      switch (*ptr) {
-        case kMachCigam: {
-          printf("[i] This is endian swapped MachO file.\n");
-          return 1;
-        }
-        case kMachMagic: {
-          printf("[i] This is MachO file.\n");
-          return 1;
-        }
-        case __builtin_bswap32('comp'): {
-          if (*(ptr + 1)==__builtin_bswap32('lzss'))
-            printf("[i] This is lzss compressed kernel.\n");
-          else
-            printf("[i] This is compressed kernel.\n");
-          return 1;
-        }
-        default: {
-          printf("[W] This doesn't look like kernel.\n");
-          return 0;
-        }
-      }
-    }
-
-    case kImage3TypeDeviceTree: {
-      /* borrowed from J (http://newosxbook.com/src.jl?tree=listings&file=6-bonus.c) */
-      typedef struct OpaqueDTEntry {
-        uint32_t nProperties;    // Number of props[] elements (0 => end)
-        uint32_t nChildren;      // Number of children[] elements
-      } DeviceTreeNode;
-
-      DeviceTreeNode *dtn = (DeviceTreeNode *) buffer;
-      if (dtn->nProperties > 20) {
-        printf("[W] Device tree has more than 20 properties.\n");
-        return 0;
-      }
-      return 1;
-    }
-
-    default: {
-      printf("[W] Don't support verifying ");
-      PRINT_MAGIC(magic);
-      printf(" files. You should check if the decryption went good manually.\n");
-      return 1;
-    }
-  }
-}
-
-void my_callback(Image3Header *tag, Image3RootHeader *root) {
-  /* tag will be overwritten with this (if non NULL) in out file  */
-  void *out_buff = NULL;
-  int out_size = 0;
-
-  if (shouldPrintKBags && tag->magic == kImage3TagKeyBag) {
-    const uint8_t *bag = (const uint8_t *) (tag + 1);
-    uint32_t key_bits;
-    size_t bag_size;
-    int valid = 0;
-
-    foundKBAG = 1;
-    if (tag->dataSize >= 8) {
-      memcpy(&key_bits, bag + 4, sizeof(key_bits));
-      bag_size = 8 + 16 + key_bits / 8;
-      if ((key_bits == 128 || key_bits == 192 || key_bits == 256) &&
-          tag->dataSize >= bag_size) {
-        valid = 1;
-        for (size_t i = 8; i < bag_size; i++)
-          printf("%02x", bag[i]);
-        printf("\n");
-      }
-    }
-    if (!valid) {
-      invalidKBAG = 1;
-      fprintf(stderr, "[e] invalid KBAG tag\n");
-    }
-  }
-
-  /* decrypt the image */
-  if (tag->magic==kImage3TagData) {
-    if (options.key_size) {
-      if (stitchFile!=NULL)
-        printf("[i] Decrypting while file is set for stitching has no effect.\n");
-
-      /* Ported from xpwntool & decodeimg3.pl */
-      size_t available = tag->size - sizeof(*tag);
-      size_t data_size = tag->dataSize;
-      if (data_size > available || data_size > SIZE_MAX - 15) {
-        fprintf(stderr, "[e] encrypted DATA exceeds its tag\n");
-        exit(1);
-      }
-      size_t padded_size = (data_size + 15) & ~(size_t) 15;
-      size_t decrypt_size = padded_size;
-      /* Early IMG3s encrypt only complete blocks. Their remaining DATA bytes
-         and tag padding are left as plaintext, unlike later IMG3s. */
-      if (data_size % 16 != 0) {
-        if (padded_size > available) {
-          decrypt_size = data_size & ~(size_t) 15;
-        } else {
-          const uint8_t *padding = (const uint8_t *) (tag + 1) + data_size;
-          size_t at = 0;
-          while (at < padded_size - data_size && padding[at] == 0)
-            at++;
-          if (at == padded_size - data_size)
-            decrypt_size = data_size & ~(size_t) 15;
-        }
-      }
-      if (decrypt_size == 0 || decrypt_size > available) {
-        fprintf(stderr, "[e] encrypted DATA has no complete AES block\n");
-        exit(1);
-      }
-      size_t copy_size = decrypt_size > data_size ? decrypt_size : data_size;
-      void *buf = _xmalloc(copy_size);
-      memcpy(buf, (tag + 1), copy_size);
-
-      aes_cbc_decrypt(options.ivkey + 16, options.key_size * 8, options.ivkey,
-                      buf, decrypt_size);
-
-      if (!verify_data(root->shshExtension.imageType, buf))
-        printf("[W] You might have supplied wrong key/IV.\n");
-
-      out_buff = buf;
-      out_size = tag->dataSize;
-    }
-
-    if (stitchFile!=NULL) {
-      struct stat buf;
-
-      FILE *fp = fopen(stitchFile, "rb");
-
-      if (!fp) {
-        printf("[-] Cannot open %s.\n", stitchFile);
-        exit(-1);
-      }
-      if (stat(stitchFile, &buf) > 0) {
-        printf("[-] Cannot stat %s.\n", stitchFile);
-        fclose(fp);
-        exit(-1);
-      }
-
-      void *buffer = (uint8_t *) _xmalloc(buf.st_size);
-
-
-      if (!fread(buffer, buf.st_size, 1, fp)) {
-        printf("[-] Cannot read from %s.\n", stitchFile);
-        fclose(fp);
-        exit(-1);
-      }
-
-      fclose(fp);
-
-      out_buff = buffer;
-      out_size = buf.st_size;
-    }
-
-    if (shouldDecompress && root->shshExtension.imageType==kImage3TypeKernel) {
-      int decompressed_size = 0;
-      void *decompressed;
-
-      void *compressed = out_buff ? out_buff : (void *) (tag + 1);
-      if (kcache_decompress_kernel(compressed, NULL, &decompressed_size)) {
-        printf("[-] Cannot decompress kernel.\n");
-        goto cont;
-      }
-
-      printf("[i] decompressed kernelcache size %d\n", decompressed_size);
-      decompressed = _xmalloc(decompressed_size);
-      if (kcache_decompress_kernel(compressed, decompressed, &decompressed_size)) {
-        free(decompressed);
-        printf("[-] Cannot decompress kernel.\n");
-        goto cont;
-      }
-
-      verify_data(root->shshExtension.imageType, decompressed);
-
-      out_buff = decompressed;
-      out_size = decompressed_size;
-    }
-
-    if (shouldCompress && root->shshExtension.imageType==kImage3TypeKernel) {
-      void *src = out_buff ? out_buff : (void *) (tag + 1);
-      int src_size = out_buff ? out_size : (int) tag->dataSize;
-      void *compressed = NULL;
-      int compressed_size = 0;
-
-      if (kcache_compress_kernel(src, src_size, &compressed, &compressed_size)) {
-        printf("[-] Cannot compress kernel.\n");
-        goto cont;
-      }
-
-      out_buff = compressed;
-      out_size = compressed_size;
-    }
-  }
-
-  cont:
-
-  if (shouldList && !shouldDump) {
-    PRINT_MAGIC(tag->magic);
-    printf(" (size: 0x%x\t dataSize: \t0x%x)\n", tag->size, tag->dataSize);
-  }
-
-  if (shouldDump) {
-    PRINT_MAGIC(tag->magic);
-    printf(" (size: 0x%x\t dataSize: \t0x%x):\n", tag->size, tag->dataSize);
-    hexdump(tag + 1, tag->dataSize);
-  }
-
-  if (!dumpData) {
-
-    if (out_buff!=NULL && out_size!=0) {
-      Image3Header *new_tag = _xmalloc(sizeof(Image3Header));
-      new_tag->magic = tag->magic;
-      new_tag->dataSize = out_size;
-
-      out_size = round_up(out_size, 4); /* padding */
-      out_buff = realloc(out_buff, out_size);
-      if (!out_buff) {
-        fprintf(stderr, "[e] cannot allocate padded DATA\n");
-        exit(1);
-      }
-      memset((uint8_t *)out_buff + new_tag->dataSize, 0, out_size - new_tag->dataSize);
-
-      new_tag->size = out_size + sizeof(Image3Header);
-
-      add_chunk(new_tag, sizeof(Image3Header));
-      add_chunk(out_buff, out_size);
-    }
-    else {
-      /* remove KBAG if we're decrypting add tag otherwise */
-      if (!(tag->magic==kImage3TagKeyBag && options.key_size))
-        add_chunk(tag, tag->size);
-    }
-  }
-  else {
-    /* if dumpData is set we only want DATA tag without header */
-    if (tag->magic==kImage3TagData) {
-      if (out_buff!=NULL && out_size!=0)
-        add_chunk(out_buff, out_size);
-      else
-        add_chunk(tag + 1, tag->dataSize);
-    }
-  }
-
-};
-
-
-
-int main(int argc, char *argv[]) {
-  int modern = container_cli(argc, argv, &options);
-  if (modern != -2) return modern;
-
-  if (argc < 3) {
-    static const char *const help[][2] = {
+void cli_usage(const char *program) {
+  /* A row with an empty description is a section heading. */
+  static const char *const help[][2] = {
+      {"-h, --help", "print this help"},
       {"-iv <iv>", "set IV for decryption"},
       {"-k <key>", "set key for decryption"},
       {"-ivk <ivkey>", "set IV and key as one hex string"},
-      {"-d, --dump", "print tag names and hexdump their content"},
-      {"", "(must be used on the decrypted file)"},
       {"-l, --list", "list tags present in file"},
       {"-b, --kbags", "print kbags"},
+      {"-d, --dump", "print tag names and hexdump their content"},
+      {"--inspect", "print metadata as JSON"},
       {"-r, --raw", "extract container payload to <outfile>"},
-      {"-x, --decompress", "decompress LZSS compressed kernelcache"},
-      {"-c, --compress", "LZSS compress an uncompressed kernelcache"},
-      {"--inspect", "print IMG1/IMG2/IMG3 metadata as JSON"},
-      {"--gid <key>", "decrypt IMG3 with a hex GID key"},
-      {"--8930-gid", "decrypt IMG3 with the S5L8930 GID key"},
-      {"--pseudo-gid", "decrypt IMG3 with the pseudo-GID (AES-128 KBAG)"},
+      {"-x, --decompress", "decompress the payload"},
+      {"-c, --compress", "LZSS compress the payload"},
+      {"--lzfse", "LZFSE compress the payload"},
+      {"--patch <file>", "apply \"offset old new\" byte patches"},
+      {"--patch-force", "ignore old-byte mismatches"},
+      {"--type <4cc>", "set the image type"},
+      {"-t, --template <file>", "repack with a container or LZSS template"},
+      {"--create <format>", "img3, im4p, img4, ibootim or devicetree"},
+      {"--kbag <hex>", "kbag of a created or re-encrypted image"},
+      {"--in-place", "write over <infile>"},
+      {"IMG1 to IMG3:", ""},
+      {"--gid <key>", "hex GID key for IMG3 kbags"},
+      {"--8930-gid", "S5L8930 GID key"},
+      {"--pseudo-gid", "pseudo-GID key (AES-128 kbags)"},
       {"--print-ivkey", "print the derived IV and key as one hex string"},
       {"--pwnage", "apply the pwnage 2.0 IMG1 certificate overflow"},
       {"--redirect <addr>", "pwnage overflow redirect (default 0x200057ec)"},
       {"--24kpwn <n88|n72>", "build a 24Kpwn LLB (needs -t)"},
-      {"-t, --template <file>", "repack with a container or LZSS template"},
-      {"--rootfs-key <rootfs>", "derive the vfdecrypt key of the <rootfs> DMG from"},
-      {"", "<infile>, its restore ramdisk (raw DMG or IMG3)"},
-      {"--platform <name>", "platform for --rootfs-key, e.g. s5l8940x or s7002"},
-      {"", "(default: try every known platform)"},
-    };
-    printf("Usage: %s <infile> [<outfile>] <options>\n", argv[0]);
-    for (size_t i = 0; i < sizeof(help) / sizeof(help[0]); i++)
+      {"--rootfs-key <rootfs>", "vfdecrypt key of <rootfs>, from ramdisk <infile>"},
+      {"--platform <name>", "platform for --rootfs-key (default: try all)"},
+      {"--vers <string>", "version of a created IMG3"},
+      {"--tag <NAME>=<hex>", "tag of a created IMG3, e.g. CHIP=8940"},
+      {"--cert <file>", "certificate of a created IMG3"},
+      {"IMG4:", ""},
+      {"--encrypt", "keep the output encrypted"},
+      {"--desc <string>", "description"},
+      {"--payp <file>", "payload properties"},
+      {"--tz0s <size>", "SEP tz0s description"},
+      {"--im4m <file>", "manifest: IM4M, IMG4 or SHSH"},
+      {"--generator <hex>", "nonce generator"},
+      {"--trailer <file>", "replace the data after an LZSS kernel"},
+      {"--update-digest", "update the manifest digest"},
+      {"--save <part>=<file>", "im4p, im4m, payp or trailer"},
+      {"--all", "list every manifest object"},
+      {"--query <prop>", "print a manifest property"},
+      {"--print-generator", "print the nonce generator"},
+      {"--verify", "check signature, digest and generator"},
+      {"--build-manifest <file>", "match a BuildManifest.plist"},
+      {"--verify-chain <values>", "check the chain to Apple's root, e.g. CHIP=0x8960"},
+      {"--shsh", "write the manifest as an SHSH blob"},
+      {"--art", "print a SEP anti-replay token"},
+      {"iBootIm:", ""},
+      {"--png", "write the iBootIm payload as PNG"},
+      {"--offset <x,y>", "position on screen"},
+      {"Device tree:", ""},
+      {"--dt-print", "print the device tree"},
+      {"--dt-json", "print the device tree as JSON"},
+      {"--dt-node <path>", "print one node, e.g. chosen"},
+      {"--dt-set <path>=<value>", "set a property, e.g. chosen/debug=u32:1"},
+      {"--dt-del-prop <path>", "delete a property"},
+      {"--dt-add-node <path>", "add a node"},
+      {"--dt-del-node <path>", "delete a node"},
+      {"NOR:", ""},
+      {"--nor", "list the images in a dump, or extract one"},
+      {"--index <n>", "extract the n-th image"},
+      {"Keys:", ""},
+      {"--keys-db <dir>", "key store directory"},
+      {"--keys-sync", "update keys from fwkeydb"},
+      {"--keys-import", "import keys from a JSON file"},
+      {"--keys-list", "print kbags as JSON"},
+      {"--missing", "only kbags without a key"},
+  };
+  printf("Usage: %s <infile> [<outfile>] <options>\n", program);
+  printf("       %s --keys-sync\n\n", program);
+  for (size_t i = 0; i < sizeof(help) / sizeof(help[0]); i++)
+    if (!help[i][1][0])
+      printf("\n%s\n", help[i][0]);
+    else
       printf("  %-24s%s\n", help[i][0], help[i][1]);
-    return -1;
-  }
-
-  int argNo;
-
-  if (argv[2][0]=='-')
-    argNo = 2;
-  else {
-    argNo = 3;
-    outfile = argv[2];
-  }
-
-  while (argNo < argc) {
-    if (strcmp(argv[argNo], "-l")==0 || strcmp(argv[argNo], "--list")==0) {
-      shouldList = 1;
-    }
-
-    if (strcmp(argv[argNo], "-b")==0 || strcmp(argv[argNo], "--kbags")==0) {
-      shouldPrintKBags = 1;
-    }
-
-    if (strcmp(argv[argNo], "-d")==0 || strcmp(argv[argNo], "--dump")==0) {
-      shouldDump = 1;
-    }
-
-    if (strcmp(argv[argNo], "-r")==0 || strcmp(argv[argNo], "--raw")==0) {
-      dumpData = 1;
-    }
-
-    if (strcmp(argv[argNo], "-x")==0 || strcmp(argv[argNo], "--decompress")==0) {
-      shouldDecompress = 1;
-    }
-
-    if (strcmp(argv[argNo], "-c")==0 || strcmp(argv[argNo], "--compress")==0) {
-      shouldCompress = 1;
-    }
-
-    if (strcmp(argv[argNo], "-data")==0 && (argNo + 1) < argc) {
-      stitchFile = argv[++argNo];
-    }
-
-    argNo++;
-  }
-
-  void *image_buffer = NULL;
-  size_t image_size = 0;
-
-  if (image3_map_file(argv[1], &image_buffer, &image_size)!=0) {
-    printf("[-] Can't open file.\n");
-    return -1;
-  }
-
-  if (image_buffer==NULL) {
-    printf("[-] error\n");
-    return -1;
-  }
-
-  if (options.gid.size && img3_unwrap_key(image_buffer, image_size, &options))
-    return 1;
-  if (options.print_ivkey) {
-    for (size_t i = 0; i < 16 + options.key_size; i++)
-      printf("%02x", options.ivkey[i]);
-    putchar('\n');
-    free(image_buffer);
-    return 0;
-  }
-
-  if (outfile==NULL) {
-    char trailer[sizeof(".dec.raw.macho.lzss")] = "";
-
-    if (options.key_size)
-      strcat(trailer, ".dec");
-
-    if (dumpData)
-      strcat(trailer, ".raw");
-
-    if (shouldDecompress)
-      strcat(trailer, ".macho");
-
-    if (shouldCompress)
-      strcat(trailer, ".lzss");
-
-    if (trailer[0]!='\0') {
-      outfile = _xmalloc(strlen(argv[1]) + strlen(trailer) + 1);
-      strcpy(outfile, argv[1]);
-      strcat(outfile, trailer);
-    }
-  }
-
-  DEBUG_PRINT("outfile is %s\n", outfile);
-
-  Image3RootHeader *orig = image_buffer;
-
-  if (shouldDump || shouldList) {
-    printf("Root magic: \t");
-    PRINT_MAGIC(orig->header.magic);
-    printf("\nRoot size: \t0x%x\n", orig->header.size);
-    printf("Root data size: \t0x%x\n", orig->header.dataSize);
-
-    printf("Root image type: \t");
-    PRINT_MAGIC(orig->shshExtension.imageType);
-    printf("\nRoot shsh offset: \t0x%x\n", orig->shshExtension.shshOffset);
-  }
-
-  if (!image3_iterate_tags(image_buffer, image_size, &my_callback))
-    return 1;
-
-  if (shouldPrintKBags && (!foundKBAG || invalidKBAG)) {
-    if (!foundKBAG)
-      fprintf(stderr, "[e] no KBAG tags in image\n");
-    return 1;
-  }
-
-  size_t total_size = 0;
-  foreach_chunk(i)
-    total_size += i->size;
-
-  DEBUG_PRINT("total_size %zu\n", total_size);
-
-  /*......................................................... ˅ if we just want to dump DATA we don't add root header*/
-  uint8_t *out_buffer = _xmalloc(total_size + (dumpData ? 0 : sizeof(Image3RootHeader)));
-
-  if (!dumpData) {
-    /* skip the root header, we'll get back to it later */
-    size_t next_free = sizeof(Image3RootHeader);
-
-    /* SHSH is relative to the first tag. DATA may span two chunks. */
-    size_t shsh = total_size;
-    size_t next_tag = next_free;
-    foreach_chunk(i) {
-      if (next_free == next_tag) {
-        const Image3Header *tag = i->data;
-        if (tag->magic == kImage3TagSignature)
-          shsh = next_free - sizeof(Image3RootHeader);
-        next_tag += tag->size;
-      }
-      memcpy(out_buffer + next_free, i->data, i->size);
-      next_free += i->size;
-    }
-
-    Image3RootHeader *out_header = (Image3RootHeader *) out_buffer;
-    out_header->header.magic = kImage3Magic;
-    out_header->header.size = total_size + sizeof(Image3RootHeader);
-    out_header->header.dataSize = total_size;
-
-    out_header->shshExtension.shshOffset = shsh;
-    out_header->shshExtension.imageType = orig->shshExtension.imageType;
-  }
-  else {
-    size_t next_free = 0;
-    foreach_chunk(i) {
-#ifdef DEBUG
-      uint32_t *magic = i->data;
-      printf("Parsing chunk ");
-      PRINT_MAGIC(*magic);
-      printf("\n");
-#endif
-      memcpy(out_buffer + next_free, i->data, i->size);
-      next_free += i->size;
-    }
-  }
-
-  if (outfile!=NULL) {
-    FILE *fd;
-    fd = fopen(outfile, "wb");
-
-    if (!fd) {
-      printf("[-] Can't open file for writing.\n");
-      return -1;
-    };
-
-    fwrite(out_buffer, total_size + (dumpData ? 0 : sizeof(Image3RootHeader)), 1, fd);
-
-    fclose(fd);
-  }
-
-  return 0;
 }
+
+int main(int argc, char *argv[]) { return cli_main(argc, argv); }
