@@ -6,6 +6,7 @@
 #include "payloads/24kpwn_s5l8920_srom.h"
 #include "kcache.h"
 #include "aes.h"
+#include "asr.h"
 #include "sha.h"
 #include <ctype.h>
 #include <limits.h>
@@ -352,8 +353,8 @@ static int decompress_kernel(const unsigned char *p, size_t n, Blob *out) {
   return 0;
 }
 
-static int extract(const Blob *b, const Image *m, const char *out,
-                   Img3Options *options, int decompress) {
+static int decode(const Blob *b, const Image *m, Img3Options *options,
+                  int decompress, Blob *out) {
   if (options->gid.size && unwrap_kbag(b, m, options))
     return 1;
   unsigned char *p = malloc(m->size ? m->size : 1);
@@ -420,8 +421,17 @@ static int extract(const Blob *b, const Image *m, const char *out,
     p = raw.p;
     n = raw.n;
   }
-  int result = write_blob(out, p, n);
-  free(p);
+  out->p = p;
+  out->n = n;
+  return 0;
+}
+static int extract(const Blob *b, const Image *m, const char *out,
+                   Img3Options *options, int decompress) {
+  Blob payload = {0};
+  if (decode(b, m, options, decompress, &payload))
+    return 1;
+  int result = write_blob(out, payload.p, payload.n);
+  free(payload.p);
   return result;
 }
 static int replace_img2(const Blob *b, const unsigned char *payload, size_t n,
@@ -909,6 +919,98 @@ static int kernel_transform(const char *source, const char *destination,
   return result;
 }
 
+static int is_container(const unsigned char *p, size_t n) {
+  return n >= 4 && (!memcmp(p, "8900", 4) || !memcmp(p, "2gmI", 4) ||
+                    !memcmp(p, "3gmI", 4));
+}
+
+static int is_im4p(const Blob *b) {
+  if (b->n < 16 || b->p[0] != 0x30)
+    return 0;
+  for (int i = 0; i <= 12; i++)
+    if (!memcmp(b->p + i, "IM4P", 4))
+      return 1;
+  return 0;
+}
+
+static int rootfs_key_try(const Blob *rd, const AsrRootfs *fs,
+                          const char *platform) {
+  uint8_t pass[32], key[ASR_MAX_WRAPPED];
+  size_t keylen;
+  asr_passphrase(rd->p, rd->n, platform, pass);
+  if (asr_unwrap(fs, pass, key, &keylen))
+    return 0;
+  for (size_t i = 0; i < keylen; i++)
+    printf("%02x", key[i]);
+  putchar('\n');
+  return 1;
+}
+
+static int container_rootfs_key(const char *source, const char *rootfs,
+                                const char *platform, Img3Options *options) {
+  Blob input = {0}, rd = {0};
+  AsrRootfs fs;
+  int found = 0;
+  if (read_blob(source, &input))
+    return 1;
+  if (is_container(input.p, input.n)) {
+    Image image;
+    if (parse(&input, &image) || decode(&input, &image, options, 0, &rd))
+      goto out;
+  } else if (is_im4p(&input)) {
+    fail("IM4P ramdisks must be decrypted and extracted to a raw DMG first");
+    goto out;
+  } else {
+    rd = input;
+    input.p = NULL;
+  }
+  if (rd.n == 0 || rd.n > UINT32_MAX) {
+    fail("ramdisk must be smaller than 4 GiB and not empty");
+    goto out;
+  }
+  if (asr_rootfs_open(rootfs, &fs))
+    goto out;
+  if (platform) {
+    char name[32];
+    size_t len = strlen(platform);
+    if (len >= sizeof(name)) {
+      fail("platform name too long");
+      goto out;
+    }
+    for (size_t i = 0; i <= len; i++)
+      name[i] = (char)tolower((unsigned char)platform[i]);
+    found = rootfs_key_try(&rd, &fs, name);
+  } else {
+    for (int i = 0; !found && asr_platforms[i]; i++)
+      found = rootfs_key_try(&rd, &fs, asr_platforms[i]);
+  }
+  if (found)
+    goto out;
+  if (rd.n < 0x402 || memcmp(rd.p + 0x400, "H+", 2))
+    fail("could not resolve the rootfs key: the ramdisk has no HFS+ header, "
+         "check that it is decrypted");
+  else if (platform)
+    fail("could not resolve the rootfs key: wrong platform");
+  else
+    fail("could not resolve the rootfs key: no known platform matches (try "
+         "--platform)");
+out:
+  free(input.p);
+  free(rd.p);
+  return !found;
+}
+
+/* 1 for an IMG1/IMG2/IMG3 file, 0 for anything else, -1 if unreadable. */
+static int container_magic(const char *path) {
+  unsigned char magic[4];
+  FILE *f = fopen(path, "rb");
+  if (!f)
+    return -1;
+  size_t count = fread(magic, 1, sizeof(magic), f);
+  fclose(f);
+  return is_container(magic, count);
+}
+
 static int cli_error(const char *message) {
   fprintf(stderr, "reimagine: %s\n", message);
   return 1;
@@ -921,6 +1023,7 @@ int container_cli(int argc, char **argv, Img3Options *options) {
   const char *output = argc > 2 && argv[2][0] != '-' ? argv[2] : NULL;
   const char *template = NULL, *key_hex = NULL, *iv_hex = NULL;
   const char *unknown = NULL, *device = NULL, *redirect_hex = NULL;
+  const char *rootfs = NULL, *platform = NULL;
   char combined_iv[33] = {0};
   int inspect = 0, raw = 0, compress = 0, decompress = 0;
   Gid *gid = NULL;
@@ -935,6 +1038,16 @@ int container_cli(int argc, char **argv, Img3Options *options) {
       if (i + 1 == argc)
         return cli_error("--redirect requires a hex address");
       redirect_hex = argv[++i];
+    }
+    else if (!strcmp(argv[i], "--rootfs-key") || !strcmp(argv[i], "--platform")) {
+      int is_rootfs = !strcmp(argv[i], "--rootfs-key");
+      if (i + 1 == argc)
+        return cli_error(is_rootfs ? "--rootfs-key requires a rootfs DMG"
+                                   : "--platform requires a platform name");
+      if (is_rootfs)
+        rootfs = argv[++i];
+      else
+        platform = argv[++i];
     }
     else if (!strcmp(argv[i], "--24kpwn")) {
       k24 = 1;
@@ -997,12 +1110,15 @@ int container_cli(int argc, char **argv, Img3Options *options) {
       unknown = argv[i];
   }
 
+  int container = container_magic(source);
+  if (!container && !legacy && (compress || decompress))
+    raw = 1;
   if (options->print_ivkey &&
       (!gid || output || raw || compress || decompress || legacy))
     return cli_error("--print-ivkey takes only an IMG3 input and a GID option");
   if (gid && (key_hex || iv_hex))
     return cli_error("GID decryption cannot be combined with explicit IV or key");
-  int exclusive = inspect || template || pwnage || k24;
+  int exclusive = inspect || template || pwnage || k24 || rootfs;
   if (exclusive || gid) {
     if (unknown) {
       fprintf(stderr, "reimagine: unknown option: %s\n", unknown);
@@ -1011,6 +1127,18 @@ int container_cli(int argc, char **argv, Img3Options *options) {
     if (legacy && exclusive)
       return cli_error(
           "new container options cannot be combined with IMG3 tag options");
+  }
+  if (platform && !rootfs)
+    return cli_error("--platform only applies to --rootfs-key");
+  if (rootfs) {
+    if (output || inspect || template || raw || compress || decompress ||
+        pwnage || k24 || redirect_hex || options->print_ivkey)
+      return cli_error("--rootfs-key takes only a RAMDISK, an optional "
+                       "--platform and IMG3 decryption options");
+    if ((key_hex || iv_hex) &&
+        parse_ivkey(key_hex, iv_hex, options->ivkey, &options->key_size))
+      return 1;
+    return container_rootfs_key(source, rootfs, platform, options);
   }
   if (k24) {
     if (!output || !template || !device || !key_hex || !iv_hex ||
@@ -1050,19 +1178,12 @@ int container_cli(int argc, char **argv, Img3Options *options) {
       parse_ivkey(key_hex, iv_hex, options->ivkey, &options->key_size))
     return 1;
   if (raw && compress && decompress)
-    return cli_error("-c and -x cannot be combined with -r");
+    return cli_error("-c and -x cannot be combined");
   if (!raw || legacy)
     return -2;
 
-  unsigned char magic[4];
-  FILE *f = fopen(source, "rb");
-  if (!f)
+  if (container < 0)
     return gid ? cli_error("cannot open input") : -2;
-  size_t count = fread(magic, 1, sizeof(magic), f);
-  fclose(f);
-  int container =
-      count == 4 && (!memcmp(magic, "8900", 4) || !memcmp(magic, "2gmI", 4) ||
-                     !memcmp(magic, "3gmI", 4));
   if (gid && !container)
     return cli_error("GID decryption requires an IMG3 input file");
   if (container && compress)

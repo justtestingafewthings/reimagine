@@ -400,6 +400,10 @@ int main(int argc, char *argv[]) {
     printf("\t--redirect <addr>\tpwnage overflow redirect (default 0x200057ec)\n");
     printf("\t--24kpwn <n88|n72>\tbuild a 24Kpwn LLB (needs -t)\n");
     printf("\t-t, --template <file>\trepack with a container or LZSS template\n");
+    printf("\t--rootfs-key <rootfs.dmg>\tderive the rootfs vfdecrypt key from <infile>,\n");
+    printf("\t\t\t\tthe restore ramdisk (raw DMG, or IMG3 with -iv/-k/--gid)\n");
+    printf("\t--platform <name>\tasr platform for --rootfs-key, e.g. s5l8940x or s7002\n");
+    printf("\t\t\t\t(default: try every known platform)\n");
     return -1;
   }
 

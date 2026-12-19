@@ -115,15 +115,59 @@ sha256_compress (uint32_t *h, const uint8_t *block)
 }
 
 void
-sha256 (const void *data, size_t len, uint8_t out[32])
+sha256_init (sha256_ctx *c)
 {
-	uint32_t h[8] = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-	                  0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 };
+	static const uint32_t iv[8] = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+	                                0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 };
+
+	memcpy (c->h, iv, sizeof (iv));
+	c->len = 0;
+}
+
+void
+sha256_update (sha256_ctx *c, const void *data, size_t len)
+{
+	const uint8_t *p = data;
+	size_t used = (size_t) (c->len & 63), take;
+
+	c->len += len;
+	if (used) {
+		take = 64 - used < len ? 64 - used : len;
+		memcpy (c->buf + used, p, take);
+		p += take;
+		len -= take;
+		if (used + take < 64)
+			return;
+		sha256_compress (c->h, c->buf);
+	}
+	for (; len >= 64; p += 64, len -= 64)
+		sha256_compress (c->h, p);
+	memcpy (c->buf, p, len);
+}
+
+void
+sha256_final (sha256_ctx *c, uint8_t out[32])
+{
+	uint8_t pad[72] = { 0x80 };
+	uint64_t bits = c->len * 8;
+	size_t n = 64 - (size_t) ((c->len + 8) & 63);
 	int i;
 
-	md_blocks (data, len, h, sha256_compress);
 	for (i = 0; i < 8; i++)
-		put_be32 (out + 4 * i, h[i]);
+		pad[n + i] = (uint8_t) (bits >> (56 - 8 * i));
+	sha256_update (c, pad, n + 8);
+	for (i = 0; i < 8; i++)
+		put_be32 (out + 4 * i, c->h[i]);
+}
+
+void
+sha256 (const void *data, size_t len, uint8_t out[32])
+{
+	sha256_ctx c;
+
+	sha256_init (&c);
+	sha256_update (&c, data, len);
+	sha256_final (&c, out);
 }
 
 uint32_t

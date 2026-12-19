@@ -1,7 +1,5 @@
 # reimagine
-This tool inspects, extracts, and repacks IMG1, IMG2, and IMG3 components. It also lists IMG3 tags and compresses or decompresses LZSS kernelcaches. 8900 format 0x03 uses the built-in S5L8900 key 0x837, while format 0x01 needs an explicit IV and key. Encrypted IMG3 images need an IV and key; `--pseudo-gid` derives a candidate from an AES-128 KBAG; check the decoded payload.
-
-**Licensed under GNU GPL.**
+This tool inspects, extracts, and repacks IMG1, IMG2, and IMG3 components. It also lists IMG3 tags and compresses or decompresses LZSS kernelcaches.
 
 ```
 Usage: reimagine <infile> [<outfile>] <options>
@@ -23,13 +21,31 @@ Usage: reimagine <infile> [<outfile>] <options>
 	--pwnage		apply the pwnage 2.0 IMG1 certificate overflow
 	--24kpwn <n88|n72>	build a 24Kpwn LLB (needs -t)
 	-t, --template <file>	repack with a container or LZSS template
+	--rootfs-key <rootfs.dmg>	derive the rootfs vfdecrypt key from <infile>,
+				the restore ramdisk (raw DMG, or IMG3 with -iv/-k/--gid)
+	--platform <name>	asr platform for --rootfs-key, e.g. s5l8940x or s7002
+				(default: try every known platform)
 ```
 
 ## Example usage
+* Decrypt an IMG3 component, keeping the IMG3 container
+`reimagine iBEC.n90ap.RELEASE.dfu iBEC.dec -iv ... -k ...`
+
+* Unpack the payload of a decrypted IMG3 component
+`reimagine iBEC.dec iBEC.bin -r`
+
+* Decrypt and unpack in one step
+`reimagine iBEC.n90ap.RELEASE.dfu iBEC.bin -iv ... -k ... -r`
+
 * Decrypt a kernelcache and extract it into a raw MachO file
 `reimagine kernelcache.release.n90 kernel.macho -iv ... -k ... -x -r`
+
 * Re-compress a raw kernelcache into a lzss `complzss` container
-`reimagine kernel.macho kernelcache.lzss -c -r`
+`reimagine kernel.macho kernelcache.lzss -c`
+
+* Derive a rootfs vfdecrypt key from the restore ramdisk
+`reimagine 012-3456-789.dmg --rootfs-key 987-6543-210.dmg -iv ... -k ...`
+`reimagine ramdisk.raw --rootfs-key rootfs.dmg --platform s7002`
 
 ## Building
 `make`

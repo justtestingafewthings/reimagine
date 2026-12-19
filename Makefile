@@ -2,7 +2,7 @@ CC=clang
 
 CFLAGS= -O2 -c -pipe -Wall -Wno-multichar -Wno-unused-function -Wno-pointer-to-int-cast -Wno-int-conversion -Wno-int-to-pointer-cast -std=c99
 
-OBJECTS= main.o helper.o image3.o util.o kcache.o aes.o sha.o container.o
+OBJECTS= main.o helper.o image3.o util.o kcache.o aes.o des.o sha.o asr.o container.o
 
 AS32 ?= arm-none-eabi-as
 OC32 ?= arm-none-eabi-objcopy
@@ -17,6 +17,9 @@ reimagine: $(OBJECTS)
 	$(CC) $(CFLAGS) $<
 
 main.o container.o: container.h
+asr.o container.o: asr.h
+asr.o des.o: des.h
+asr.o sha.o container.o: sha.h
 container.o: payloads/24kpwn_s5l8920.h payloads/24kpwn_s5l8920_srom.h payloads/24kpwn_s5l8720_srom.h
 
 .PHONY: payloads
