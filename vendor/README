@@ -1,0 +1,14 @@
+Third-party sources compiled into reimagine. Each keeps its own licence.
+
+json.h           sheredom/json.h, Unlicense
+                 https://github.com/sheredom/json.h
+yxml.c, yxml.h   yxml by Yoran Heling, MIT (yxml.LICENSE)
+                 https://dev.yorhel.nl/yxml
+lodepng.c,       LodePNG 20261207 (commit 95678a9), zlib licence (lodepng.LICENSE)
+lodepng.h        https://github.com/lvandeve/lodepng  (lodepng.cpp renamed to .c);
+                 its inflate also unpacks the fwkeydb zip
+lzfse/           LZFSE reference 1.0, BSD-3-Clause (lzfse/LICENSE)
+                 https://github.com/lzfse/lzfse  (library sources only)
+bearssl/         BearSSL 0.6, MIT (bearssl/LICENSE.txt)
+                 https://bearssl.org  (inc/ in full; from src/ only the files
+                 needed for RSA and ECDSA verification, SHA-384 and X.509)
