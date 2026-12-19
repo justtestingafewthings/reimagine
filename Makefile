@@ -5,7 +5,7 @@ CFLAGS= -O2 -c -pipe -Wall -std=c99 -MMD -MP $(DEFS)
 VENDOR_CFLAGS= -O2 -c -pipe -w -std=c99 -MMD -MP $(DEFS) -Ivendor -Ivendor/bearssl/inc -Ivendor/bearssl/src
 
 OBJECTS= main.o helper.o lzss.o aes.o des.o sha.o asr.o container.o \
-	common.o cli.o codec.o der.o dt.o ibootim.o img3.o img4.o img4edit.o keys.o nor.o plist.o verify.o
+	common.o rawdump.o cli.o codec.o der.o dt.o ibootim.o img3.o img4.o img4edit.o keys.o nor.o plist.o verify.o
 VENDOR_OBJECTS= $(patsubst %.c,%.o,$(wildcard vendor/*.c vendor/lzfse/*.c vendor/bearssl/src/*.c))
 
 AS32 ?= arm-none-eabi-as

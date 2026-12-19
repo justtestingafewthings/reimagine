@@ -103,6 +103,28 @@ check "--png from an img3" same logo2.png logo3.png
 check "--png from an im4p" same logo2.png logo4.png
 if "$R" enc.img3 notlogo.png --png 2>/dev/null; then bad "--png refuses a non-logo payload"; else ok "--png refuses a non-logo payload"; fi
 
+# An Odysseus-style raw dump: an LLB record (ECID and CERT tags), a kernel
+# signature and an APTicket.
+printf 'DICE\024\000\000\000\010\000\000\000\021\042\063\104\125\146\000\000' > ecid.tag
+printf 'TREC\020\000\000\000\004\000\000\000cert' > cert.tag
+{ printf 'blli\044\000\000\000'; cat ecid.tag cert.tag
+  printf 'lnrk\004\000\000\000sigs'
+  printf 'BACS\003\000\000\000apt'; } > dump.raw
+{ cat ecid.tag; printf 'HSHS\020\000\000\000\004\000\000\000sigs'; cat cert.tag; } > krnl.blob
+cat > bm.plist <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>BuildIdentities</key><array><dict>
+<key>Manifest</key><dict>
+<key>LLB</key><dict><key>PartialDigest</key><data>bGxiZGlnZXN0</data></dict>
+<key>KernelCache</key><dict><key>PartialDigest</key><data>a3JubGRpZ2VzdA==</data></dict>
+</dict></dict></array></dict></plist>
+PLIST
+"$R" dump.raw dump.shsh --shsh --build-manifest bm.plist >/dev/null
+blob_of() { awk -v k="<key>$1</key>" '$0 ~ k {f=1} f && /<data>/ {d=1; next} d && /<\/data>/ {exit} d {gsub(/[ \t]/, ""); printf "%s", $0}' dump.shsh; }
+check "raw dump to SHSH keeps the LLB blob" test "$(blob_of LLB)" = "$(cat ecid.tag cert.tag | base64 | tr -d '\n')"
+check "raw dump to SHSH wraps other signatures" test "$(blob_of KernelCache)" = "$(base64 < krnl.blob | tr -d '\n')"
+check "raw dump to SHSH keeps the APTicket" test "$(blob_of APTicket)" = "YXB0"
+
 bag=$("$R" enc.img3 -b)
 printf '[{"relative_path": "enc.img3", "kbag": "%s", "iv": "%s", "key": "%s"}]\n' "$bag" $IV $KEY128 > batch.json
 "$R" batch.json --keys-import --keys-db "$T/db" >/dev/null

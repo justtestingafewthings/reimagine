@@ -55,7 +55,7 @@ IMG4:
   --verify                check signature, digest and generator
   --build-manifest <file> match a BuildManifest.plist
   --verify-chain <values> check the chain to Apple's root, e.g. CHIP=0x8960
-  --shsh                  write the manifest as an SHSH blob
+  --shsh                  write an SHSH blob from a manifest or raw dump
   --art                   print a SEP anti-replay token
 
 iBootIm:
@@ -138,11 +138,17 @@ Keys:
   reimagine nor.bin iBoot.img3 --nor --type ibot
   ```
 
-* Recover an SHSH blob from the LLB in a dump (IMG4 devices)
+* Convert a dumped LLB into an SHSH blob (IMG4 devices)
 
   ```
   reimagine nand.bin llb.img4 --nor --type illb
   reimagine llb.img4 ticket.shsh --shsh
+  ```
+
+* Convert an Odysseus-style raw dump to an SHSH blob
+
+  ```
+  reimagine dump.raw ticket.shsh --shsh --build-manifest BuildManifest.plist
   ```
 
 * Fill the key store

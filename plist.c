@@ -349,41 +349,72 @@ Plist *plist_parse(const unsigned char *p, size_t n) {
   return root;
 }
 
-int shsh_write(const char *path, const unsigned char *im4m, size_t n,
-               const char *generator) {
+static void xml_indent(Buf *out, int depth) {
+  for (int i = 0; i < depth; i++)
+    buf_u8(out, '\t');
+}
+
+void plist_xml_key(Buf *out, int depth, const char *key) {
+  xml_indent(out, depth);
+  buf_put(out, "<key>", 5);
+  buf_put(out, key, strlen(key));
+  buf_put(out, "</key>\n", 7);
+}
+
+/* Apple's writer wraps base64 at 76 columns less a tab stop per level. */
+void plist_xml_data(Buf *out, int depth, const unsigned char *p, size_t n) {
   static const char alphabet[] =
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  static const char head[] =
-      "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-      "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
-      "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-      "<plist version=\"1.0\">\n<dict>\n\t<key>ApImg4Ticket</key>\n\t<data>\n\t";
-  Buf out = {0};
-  buf_put(&out, head, sizeof(head) - 1);
-  for (size_t i = 0, column = 0; i < n; i += 3) {
-    unsigned int chunk = (unsigned int)im4m[i] << 16;
+  size_t width = depth < 8 ? (size_t)(76 - 8 * depth) : 16, column = 0;
+  xml_indent(out, depth);
+  buf_put(out, "<data>\n", 7);
+  for (size_t i = 0; i < n; i += 3) {
+    unsigned int chunk = (unsigned int)p[i] << 16;
     char quad[4];
     if (i + 1 < n)
-      chunk |= (unsigned int)im4m[i + 1] << 8;
+      chunk |= (unsigned int)p[i + 1] << 8;
     if (i + 2 < n)
-      chunk |= im4m[i + 2];
+      chunk |= p[i + 2];
     quad[0] = alphabet[chunk >> 18];
     quad[1] = alphabet[(chunk >> 12) & 63];
     quad[2] = i + 1 < n ? alphabet[(chunk >> 6) & 63] : '=';
     quad[3] = i + 2 < n ? alphabet[chunk & 63] : '=';
-    buf_put(&out, quad, 4);
-    if ((column += 4) == 68 && i + 3 < n) {
-      buf_put(&out, "\n\t", 2);
+    if (!column)
+      xml_indent(out, depth);
+    buf_put(out, quad, 4);
+    if ((column += 4) == width || i + 3 >= n) {
+      buf_u8(out, '\n');
       column = 0;
     }
   }
-  buf_put(&out, "\n\t</data>\n", 10);
+  xml_indent(out, depth);
+  buf_put(out, "</data>\n", 8);
+}
+
+void plist_xml_head(Buf *out) {
+  static const char head[] =
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+      "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+      "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+      "<plist version=\"1.0\">\n<dict>\n";
+  buf_put(out, head, sizeof(head) - 1);
+}
+
+void plist_xml_tail(Buf *out) { buf_put(out, "</dict>\n</plist>\n", 17); }
+
+int shsh_write(const char *path, const unsigned char *im4m, size_t n,
+               const char *generator) {
+  Buf out = {0};
+  plist_xml_head(&out);
+  plist_xml_key(&out, 1, "ApImg4Ticket");
+  plist_xml_data(&out, 1, im4m, n);
   if (generator) {
-    buf_put(&out, "\t<key>generator</key>\n\t<string>", 31);
+    plist_xml_key(&out, 1, "generator");
+    buf_put(&out, "\t<string>", 9);
     buf_put(&out, generator, strlen(generator));
     buf_put(&out, "</string>\n", 10);
   }
-  buf_put(&out, "</dict>\n</plist>\n", 17);
+  plist_xml_tail(&out);
   int result = out.err ? fail("out of memory") : write_blob(path, out.p, out.n);
   buf_free(&out);
   return result;

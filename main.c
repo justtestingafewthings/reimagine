@@ -72,7 +72,7 @@ void cli_usage(const char *program) {
       {"--verify", "check signature, digest and generator"},
       {"--build-manifest <file>", "match a BuildManifest.plist"},
       {"--verify-chain <values>", "check the chain to Apple's root, e.g. CHIP=0x8960"},
-      {"--shsh", "write the manifest as an SHSH blob"},
+      {"--shsh", "write an SHSH blob from a manifest or raw dump"},
       {"--art", "print a SEP anti-replay token"},
       {"iBootIm:", ""},
       {"--png", "write the iBootIm payload as PNG"},

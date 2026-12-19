@@ -1,5 +1,6 @@
 #include "cli.h"
 #include "aes.h"
+#include "rawdump.h"
 #include "codec.h"
 #include "dt.h"
 #include "ibootim.h"
@@ -1163,6 +1164,12 @@ int cli_main(int argc, char **argv) {
   if (result) {
     input_free(&in);
     return o->modern ? 1 : run_legacy(o);
+  }
+  if (o->shsh && in.kind == 0 && rawdump_is(in.file.p, in.file.n)) {
+    result = !o->output ? fail("--shsh requires an output file")
+                        : rawdump_to_shsh(&in.file, o->build_manifest, o->output);
+    input_free(&in);
+    return result;
   }
   if (o->png) {
     result = !o->output ? fail("--png requires an output file")

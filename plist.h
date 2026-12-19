@@ -22,6 +22,11 @@ Plist *plist_parse(const unsigned char *p, size_t n);
 void plist_free(Plist *node);
 Plist *plist_get(const Plist *dict, const char *key);
 const char *plist_string(const Plist *dict, const char *key);
+/* Pieces of an XML plist laid out as Apple's tools write it. */
+void plist_xml_head(Buf *out);
+void plist_xml_tail(Buf *out);
+void plist_xml_key(Buf *out, int depth, const char *key);
+void plist_xml_data(Buf *out, int depth, const unsigned char *p, size_t n);
 int shsh_write(const char *path, const unsigned char *im4m, size_t n,
                const char *generator);
 
