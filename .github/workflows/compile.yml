@@ -30,6 +30,7 @@ jobs:
       - name: Compile
         run: |
           make LDFLAGS=-static
+          make check LDFLAGS=-static
           mkdir bin
           mv reimagine bin/
 

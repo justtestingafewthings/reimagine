@@ -25,6 +25,10 @@ vendor/%.o: vendor/%.c
 
 -include $(OBJECTS:.o=.d) $(VENDOR_OBJECTS:.o=.d)
 
+.PHONY: check
+check: reimagine
+	sh tests/check.sh ./reimagine
+
 .PHONY: payloads
 payloads:
 	@for name in $(PAYLOADS); do \
