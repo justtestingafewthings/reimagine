@@ -138,6 +138,13 @@ Keys:
   reimagine nor.bin iBoot.img3 --nor --type ibot
   ```
 
+* Recover an SHSH blob from the LLB in a dump (IMG4 devices)
+
+  ```
+  reimagine nand.bin llb.img4 --nor --type illb
+  reimagine llb.img4 ticket.shsh --shsh
+  ```
+
 * Fill the key store
 
   ```
