@@ -626,6 +626,25 @@ int container_pwnage(const char *source, const char *output,
   if (read_blob(source, &input))
     return 1;
   int result = parse(&input, &image);
+  if (!result && image.format == 1 && image.encrypted && image.encryption == 3) {
+    Blob clear = {0};
+    unsigned char *p = malloc(image.size ? image.size : 1);
+    if (!p)
+      result = fail("out of memory");
+    else {
+      memcpy(p, input.p + image.off, image.size);
+      result = decrypt_bytes(p, image.size, s5l8900_key_837,
+                             sizeof(s5l8900_key_837), zero_iv) ||
+               replace_img1(&input, p, image.size, &clear);
+      free(p);
+    }
+    if (!result) {
+      free(input.p);
+      input = clear;
+      result = parse(&input, &image);
+    } else
+      free(clear.p);
+  }
   if (!result)
     result = pwnage_classify(&input, &image, &start, &patched);
   if (!result && patched)
