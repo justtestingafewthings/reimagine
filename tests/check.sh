@@ -103,6 +103,10 @@ v=$(($(wc -c < enc.img3) + 40))
 check "img3 with padding after its tags, as read from NOR" same payload padded.out
 "$R" payload repadded.img3 -t padded.img3 && "$R" payload unpadded.img3 -t enc.img3
 check "template repack drops the padding" same unpadded.img3 repadded.img3
+{ head -c 12 plain.img3; tail -c +9 plain.img3 | head -c 4; tail -c +17 plain.img3; } > stripped.img3
+cat payload stripped.img3 > stripped.dump
+"$R" stripped.dump stripped.out --nor --type ibss >/dev/null
+check "nor dump with an IMG3 whose SHSH and CERT were stripped" same stripped.img3 stripped.out
 
 mkdir fw && cp enc.img3 enc.im4p plain.img3 fw/
 "$R" fw --keys-list > kbags.json

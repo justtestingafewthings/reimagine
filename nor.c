@@ -124,8 +124,11 @@ static int parse_img3(const unsigned char *d, size_t n, size_t offset,
   size_t total = word(h + 4, big), data_size = word(h + 8, big),
          shsh = word(h + 12, big);
   if (total < 20 || total > n - offset || data_size > total - 20 ||
-      (shsh && shsh >= data_size))
+      shsh > data_size)
     return 1;
+  /* A check area that covers all the tags means SHSH and CERT were stripped. */
+  if (shsh == data_size)
+    shsh = 0;
   for (int i = 0; i < 4; i++)
     out->type[i] = (char)h[16 + (big ? i : 3 - i)];
   if (!is_fourcc((const unsigned char *)out->type))
