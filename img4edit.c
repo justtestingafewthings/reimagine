@@ -125,19 +125,10 @@ static int pack_payload(const Im4Edit *e, size_t key_n, Buf *data,
     *usize = given->n;
   }
   *algorithm = codec == CODEC_LZFSE;
-  if (key_n) {
-    /* The image's own payload keeps its length: a partial last block stays
-       plaintext, as decryption leaves it. */
-    if (e->as_stored && data->n % 16)
-      aes_cbc_encrypt(e->ivkey + 16, (int)key_n * 8, e->ivkey, data->p,
-                      data->n & ~(size_t)15);
-    else {
-      buf_zero(data, (16 - data->n % 16) % 16);
-      if (!data->err)
-        aes_cbc_encrypt(e->ivkey + 16, (int)key_n * 8, e->ivkey, data->p,
-                        data->n);
-    }
-  }
+  /* A partial last block stays plaintext, as decryption leaves it. */
+  if (key_n)
+    aes_cbc_encrypt(e->ivkey + 16, (int)key_n * 8, e->ivkey, data->p,
+                    data->n & ~(size_t)15);
   result = data->err ? fail("out of memory") : 0;
 done:
   free(plain.p);

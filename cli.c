@@ -1090,7 +1090,6 @@ static int do_img4(Options *o, Input *in) {
   e.lzss_header = in->codec == CODEC_LZSS ? in->decrypted.p : NULL;
   e.codec = codec;
   e.recode = transform;
-  e.as_stored = touch && !transform;
   if (!img4_rebuild(img, &e, &out))
     result = write_blob(o->output, out.p, out.n);
 done:

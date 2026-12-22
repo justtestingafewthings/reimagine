@@ -16,11 +16,10 @@ typedef struct {
   int update_digest, force_img4;
   /* A new payload and what follows an LZSS kernel. Stored with codec (recode
      also re-encodes one already compressed), decrypted unless encrypt.
-     lzss_header is the complzss stream it came from, whose header is kept;
-     as_stored says it is the image's own payload, unchanged. */
+     lzss_header is the complzss stream it came from, whose header is kept. */
   const Blob *plain, *trailer;
   const unsigned char *lzss_header;
-  int codec, recode, encrypt, as_stored;
+  int codec, recode, encrypt;
   const unsigned char *ivkey;
   size_t key_n;
 } Im4Edit;

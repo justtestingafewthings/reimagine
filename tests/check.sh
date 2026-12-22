@@ -41,11 +41,11 @@ done
 "$R" payload enc.im4p --create im4p --type krnl --lzfse -iv $IV -k $KEY256 --kbag $KBAG
 "$R" enc.im4p enc4.out -r -x -iv $IV -k $KEY256
 check "im4p encrypted round trip" same payload enc4.out
-"$R" payload gid.im4p --create im4p --type ibss --lzfse -iv $IV -k $KEY256 --gid $GID
+"$R" payload gid.im4p --create im4p --type ibss -iv $IV -k $KEY256 --gid $GID
 check "im4p GID kbag unwraps to the IV and key" \
   test "$("$R" gid.im4p --gid $GID --print-ivkey)" = $KBAG
-"$R" gid.im4p gid.out -r -x --gid $GID
-check "im4p GID decrypt" same payload gid.out
+"$R" gid.im4p gid.out -r --gid $GID
+check "im4p GID decrypt keeps an unaligned length" same payload gid.out
 "$R" payload devk.im4p --create im4p --type ibss -iv $IV -k $KEY256 --gid $GID --dev-kbag --kbag $(printf '%096d' 0)
 check "im4p development kbag" \
   test "$("$R" devk.im4p --gid $GID --dev-kbag --print-ivkey)" = $KBAG
