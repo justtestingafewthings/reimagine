@@ -25,6 +25,7 @@ check "img3 create and extract" same payload plain.out
 "$R" payload enc.img3 --create img3 --type ibss -iv $IV -k $KEY128 --pseudo-gid
 "$R" enc.img3 enc.out -r --pseudo-gid
 check "img3 encrypt with a wrapped KBAG" same payload enc.out
+GID=$KEY256
 
 for codec in none lzss lzfse; do
   case $codec in none) flag= ;; lzss) flag=-c ;; lzfse) flag=--lzfse ;; esac
@@ -35,6 +36,11 @@ done
 "$R" payload enc.im4p --create im4p --type krnl --lzfse -iv $IV -k $KEY256 --kbag $KBAG
 "$R" enc.im4p enc4.out -r -x -iv $IV -k $KEY256
 check "im4p encrypted round trip" same payload enc4.out
+"$R" payload gid.im4p --create im4p --type ibss --lzfse -iv $IV -k $KEY256 --gid $GID
+check "im4p GID kbag unwraps to the IV and key" \
+  test "$("$R" gid.im4p --gid $GID --print-ivkey)" = $KBAG
+"$R" gid.im4p gid.out -r -x --gid $GID
+check "im4p GID decrypt" same payload gid.out
 "$R" lzss.im4p same.im4p --type krnl
 check "im4p re-encode is byte identical" same lzss.im4p same.im4p
 "$R" lzss.im4p conv.im4p --lzfse && "$R" conv.im4p conv.out -r -x

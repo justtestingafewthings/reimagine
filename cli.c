@@ -65,6 +65,7 @@ static const struct {
     T("--gid", ANY, gid),
     F("--8930-gid", ANY, gid_8930),
     F("--pseudo-gid", ANY, gid_pseudo),
+    F("--print-ivkey", ANY, print_ivkey),
     F("-l", ANY, list),
     F("--list", ANY, list),
     F("-b", ANY, kbags),
@@ -82,7 +83,6 @@ static const struct {
     T("--template", ANY, template),
     F("--in-place", ANY, in_place),
     T("--keys-db", ANY, keys_db),
-    F("--print-ivkey", LEGACY, print_ivkey),
     F("--pwnage", LEGACY, pwnage),
     T("--redirect", LEGACY, redirect),
     T("--24kpwn", LEGACY, board),
@@ -249,6 +249,33 @@ static int load_file(const char *path, Input *in) {
   return 0;
 }
 
+static const char print_ivkey_use[] =
+    "--print-ivkey takes only an IMG3, IM4P or IMG4 input and a GID option";
+
+/* IMG4 kbag 1 is the production one, the only kind a GID option unwraps. */
+static int im4p_gid_key(Options *o, const Img4 *img) {
+  static const unsigned char zero_iv[16] = {0};
+  Kbag bag;
+  if (o->gid_8930 || o->gid_pseudo)
+    return fail("--8930-gid and --pseudo-gid only unwrap IMG3 kbags");
+  if (!img->has_im4p || !img->im4p.keybag)
+    return fail("GID decryption requires an encrypted IMG3, IM4P or IMG4");
+  for (size_t i = 0; !im4p_kbag(&img->im4p, i, &bag); i++) {
+    unsigned char ivkey[48];
+    size_t n = 16 + bag.key_n;
+    if (bag.num != 1 || n % 16)
+      continue;
+    memcpy(ivkey, bag.iv, 16);
+    memcpy(ivkey + 16, bag.key, bag.key_n);
+    aes_cbc_decrypt(o->img3.gid.key, (int)o->img3.gid.size * 8, zero_iv, ivkey,
+                    n);
+    memcpy(o->ivkey, ivkey, n);
+    o->key_n = bag.key_n;
+    return 0;
+  }
+  return fail("GID requires a valid production kbag");
+}
+
 static void note_stored_key(void) {
   fprintf(stderr, "reimagine: using a key from the key store\n");
 }
@@ -276,7 +303,7 @@ static int run_legacy(Options *o) {
   options->print_ivkey = o->print_ivkey;
   if (o->print_ivkey &&
       (!gid || output || raw || o->compress || o->decompress || tags))
-    return fail("--print-ivkey takes only an IMG3 input and a GID option");
+    return fail(print_ivkey_use);
   if (gid && (o->key_hex || o->iv_hex))
     return fail("GID decryption cannot be combined with explicit IV or key");
   int exclusive = o->inspect || o->template || o->pwnage || o->board || o->rootfs;
@@ -600,10 +627,36 @@ done:
   return result;
 }
 
+/* The GID-wrapped bag is the production one; a --kbag, or else the same bag,
+   is the development one. */
+static int gid_im4p_kbags(Options *o) {
+  static char hex[2 * 48 + 1];
+  unsigned char wrapped[48];
+  size_t n;
+  if (o->gid_8930 || o->gid_pseudo)
+    return fail("--8930-gid and --pseudo-gid only wrap IMG3 kbags");
+  if (!o->key_n)
+    return fail("a GID option wraps the -iv and -k of a created image");
+  if (o->key_n != 32)
+    return fail("an IM4P kbag wraps a 32-byte key");
+  if (o->kbag_count > 1)
+    return fail("a GID option and two --kbag leave no kbag to wrap");
+  if (img3_wrap_kbag(&o->img3.gid, o->ivkey, o->ivkey + 16, o->key_n, wrapped,
+                     &n))
+    return 1;
+  hex_string(wrapped, n, hex);
+  o->kbag[1] = o->kbag_count ? o->kbag[0] : hex;
+  o->kbag[0] = hex;
+  o->kbag_count = 2;
+  return 0;
+}
+
 static int create_im4p(Options *o, const Blob *payload, Buf *out,
                        int force_img4) {
   Img4 blank;
   Im4Edit e;
+  if (o->img3.gid.size && gid_im4p_kbags(o))
+    return 1;
   img4_blank(&blank);
   edit_from_options(o, &e);
   e.plain = payload;
@@ -1140,6 +1193,8 @@ int cli_main(int argc, char **argv) {
     return fail("--index applies to --nor, --missing to --keys-list");
   if (o->modern && o->legacy)
     return fail("IMG1/2/3-only options cannot be combined with these");
+  if (o->print_ivkey && (o->modern || o->template))
+    return fail(print_ivkey_use);
   if (o->legacy)
     return run_legacy(o);
   if (o->create)
@@ -1164,6 +1219,23 @@ int cli_main(int argc, char **argv) {
   if (result) {
     input_free(&in);
     return o->modern ? 1 : run_legacy(o);
+  }
+  if (in.kind == 4 && o->img3.gid.size &&
+      (parse_key(o) || im4p_gid_key(o, &in.img4))) {
+    input_free(&in);
+    return 1;
+  }
+  if (o->print_ivkey && in.kind != 1) {
+    if (in.kind != 4 || !o->img3.gid.size || o->output || o->raw ||
+        o->compress || o->decompress || o->list || o->kbags || o->dump ||
+        o->inspect)
+      result = fail(print_ivkey_use);
+    else {
+      print_hex(o->ivkey, 16 + o->key_n);
+      putchar('\n');
+    }
+    input_free(&in);
+    return result;
   }
   if (o->shsh && in.kind == 0 && rawdump_is(in.file.p, in.file.n)) {
     result = !o->output ? fail("--shsh requires an output file")

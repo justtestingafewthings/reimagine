@@ -24,12 +24,12 @@ Usage: reimagine <infile> [<outfile>] <options>
   --create <format>       img3, im4p, img4, ibootim or devicetree
   --kbag <hex>            kbag of a created or re-encrypted image
   --in-place              write over <infile>
+  --gid <key>             hex GID key to unwrap or wrap the production kbag
+  --print-ivkey           print the GID-unwrapped IV and key as one hex string
 
 IMG1 to IMG3:
-  --gid <key>             hex GID key for IMG3 kbags
   --8930-gid              S5L8930 GID key
   --pseudo-gid            pseudo-GID key (AES-128 kbags)
-  --print-ivkey           print the derived IV and key as one hex string
   --pwnage                apply the pwnage 2.0 IMG1 certificate overflow
   --redirect <addr>       pwnage overflow redirect (default 0x200057ec)
   --24kpwn <n88|n72>      build a 24Kpwn LLB (needs -t)
