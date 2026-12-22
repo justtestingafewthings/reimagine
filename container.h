@@ -6,7 +6,8 @@
 typedef struct {
   unsigned char key[32];
   size_t size;
-  int pseudo;
+  /* dev picks the development kbag (number 2) over the production one. */
+  int pseudo, dev;
 } Gid;
 
 typedef struct {

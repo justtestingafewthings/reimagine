@@ -142,7 +142,7 @@ int img3_create(const Img3Params *params, const Blob *payload, Buf *out) {
     }
   if (params->key) {
     unsigned char bag[56] = {0};
-    wr(bag, 1);
+    wr(bag, params->dev_kbag ? 2 : 1);
     wr(bag + 4, (uint32_t)params->key_n * 8);
     memcpy(bag + 8, params->kbag, params->kbag_n);
     tag_header(out, "KBAG", 12 + sizeof(bag), sizeof(bag));

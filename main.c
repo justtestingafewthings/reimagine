@@ -44,6 +44,7 @@ void cli_usage(const char *program) {
       {"--kbag <hex>", "kbag of a created or re-encrypted image"},
       {"--in-place", "write over <infile>"},
       {"--gid <key>", "hex GID key to unwrap or wrap the production kbag"},
+      {"--dev-kbag", "use the development kbag with a GID option"},
       {"--print-ivkey", "print the GID-unwrapped IV and key as one hex string"},
       {"IMG1 to IMG3:", ""},
       {"--8930-gid", "S5L8930 GID key"},

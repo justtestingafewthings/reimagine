@@ -31,7 +31,7 @@ typedef struct {
   int list, kbags, raw, decompress, compress, lzfse, inspect, dump, all;
   int encrypt, update_digest, print_nonce, verify, shsh, art;
   int dt_print, json, patch_force, gid_8930;
-  int gid_pseudo, pwnage, print_ivkey, in_place;
+  int gid_pseudo, dev_kbag, pwnage, print_ivkey, in_place;
   int nor, keys_sync, keys_import, keys_list, missing, png;
   /* Set when an option only fits the IMG4-era or only the IMG1/2/3 paths. */
   int modern, legacy;
@@ -65,6 +65,7 @@ static const struct {
     T("--gid", ANY, gid),
     F("--8930-gid", ANY, gid_8930),
     F("--pseudo-gid", ANY, gid_pseudo),
+    F("--dev-kbag", ANY, dev_kbag),
     F("--print-ivkey", ANY, print_ivkey),
     F("-l", ANY, list),
     F("--list", ANY, list),
@@ -223,6 +224,9 @@ static int common_keys(Options *o) {
                       (o->img3.gid.size != 16 && o->img3.gid.size != 24 &&
                        o->img3.gid.size != 32)))
     return fail("--gid requires a 16-, 24-, or 32-byte hex key");
+  if (o->dev_kbag && !o->img3.gid.size)
+    return fail("--dev-kbag needs a GID option");
+  o->img3.gid.dev = o->dev_kbag;
   return 0;
 }
 
@@ -252,7 +256,6 @@ static int load_file(const char *path, Input *in) {
 static const char print_ivkey_use[] =
     "--print-ivkey takes only an IMG3, IM4P or IMG4 input and a GID option";
 
-/* IMG4 kbag 1 is the production one, the only kind a GID option unwraps. */
 static int im4p_gid_key(Options *o, const Img4 *img) {
   static const unsigned char zero_iv[16] = {0};
   Kbag bag;
@@ -263,7 +266,7 @@ static int im4p_gid_key(Options *o, const Img4 *img) {
   for (size_t i = 0; !im4p_kbag(&img->im4p, i, &bag); i++) {
     unsigned char ivkey[48];
     size_t n = 16 + bag.key_n;
-    if (bag.num != 1 || n % 16)
+    if (bag.num != (o->dev_kbag ? 2u : 1u) || n % 16)
       continue;
     memcpy(ivkey, bag.iv, 16);
     memcpy(ivkey + 16, bag.key, bag.key_n);
@@ -273,7 +276,8 @@ static int im4p_gid_key(Options *o, const Img4 *img) {
     o->key_n = bag.key_n;
     return 0;
   }
-  return fail("GID requires a valid production kbag");
+  return failf("GID requires a valid %s kbag",
+               o->dev_kbag ? "development" : "production");
 }
 
 static void note_stored_key(void) {
@@ -618,6 +622,7 @@ static int create_img3(Options *o, Blob *payload) {
       goto done;
     if (p.kbag_n)
       p.kbag = wrapped;
+    p.dev_kbag = o->dev_kbag;
   }
   if (!img3_create(&p, payload, &out))
     result = write_blob(o->output, out.p, out.n);
@@ -627,8 +632,7 @@ done:
   return result;
 }
 
-/* The GID-wrapped bag is the production one; a --kbag, or else the same bag,
-   is the development one. */
+/* The wrapped bag takes its slot; a --kbag, or else the same bag, the other. */
 static int gid_im4p_kbags(Options *o) {
   static char hex[2 * 48 + 1];
   unsigned char wrapped[48];
@@ -645,8 +649,9 @@ static int gid_im4p_kbags(Options *o) {
                      &n))
     return 1;
   hex_string(wrapped, n, hex);
-  o->kbag[1] = o->kbag_count ? o->kbag[0] : hex;
-  o->kbag[0] = hex;
+  const char *other = o->kbag_count ? o->kbag[0] : hex;
+  o->kbag[o->dev_kbag] = hex;
+  o->kbag[!o->dev_kbag] = other;
   o->kbag_count = 2;
   return 0;
 }

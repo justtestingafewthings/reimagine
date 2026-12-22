@@ -16,6 +16,7 @@ typedef struct {
   /* iv and key encrypt DATA; kbag is the GID-wrapped IV and key. */
   const unsigned char *iv, *key, *kbag;
   size_t key_n, kbag_n;
+  int dev_kbag;
 } Img3Params;
 
 int img3_create(const Img3Params *params, const Blob *payload, Buf *out);

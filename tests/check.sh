@@ -11,6 +11,7 @@ ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fails=$((fails + 1)); }
 check() { name=$1; shift; if "$@" >/dev/null 2>&1; then ok "$name"; else bad "$name"; fi; }
 same() { cmp -s "$1" "$2"; }
+not() { ! "$@"; }
 
 IV=000102030405060708090a0b0c0d0e0f
 KEY128=00112233445566778899aabbccddeeff
@@ -26,6 +27,10 @@ check "img3 create and extract" same payload plain.out
 "$R" enc.img3 enc.out -r --pseudo-gid
 check "img3 encrypt with a wrapped KBAG" same payload enc.out
 GID=$KEY256
+"$R" payload dev.img3 --create img3 --type ibss -iv $IV -k $KEY128 --gid $GID --dev-kbag
+"$R" dev.img3 dev.out -r --gid $GID --dev-kbag
+check "img3 development kbag round trip" same payload dev.out
+check "img3 development kbag is not production" not "$R" dev.img3 --gid $GID --print-ivkey
 
 for codec in none lzss lzfse; do
   case $codec in none) flag= ;; lzss) flag=-c ;; lzfse) flag=--lzfse ;; esac
@@ -41,6 +46,9 @@ check "im4p GID kbag unwraps to the IV and key" \
   test "$("$R" gid.im4p --gid $GID --print-ivkey)" = $KBAG
 "$R" gid.im4p gid.out -r -x --gid $GID
 check "im4p GID decrypt" same payload gid.out
+"$R" payload devk.im4p --create im4p --type ibss -iv $IV -k $KEY256 --gid $GID --dev-kbag --kbag $(printf '%096d' 0)
+check "im4p development kbag" \
+  test "$("$R" devk.im4p --gid $GID --dev-kbag --print-ivkey)" = $KBAG
 "$R" lzss.im4p same.im4p --type krnl
 check "im4p re-encode is byte identical" same lzss.im4p same.im4p
 "$R" lzss.im4p conv.im4p --lzfse && "$R" conv.im4p conv.out -r -x

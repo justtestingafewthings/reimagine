@@ -95,7 +95,8 @@ static int parse_image(const Blob *b, Image *m, int lenient) {
       if (!memcmp(p + pos, "GABK", 4)) {
         if (sz < 8)
           return fail("truncated IMG3 kbag");
-        if (rd(p + pos + 12) == 1)
+        uint32_t state = rd(p + pos + 12);
+        if (state == 1 || state == 2)
           m->encrypted = 1;
       }
       pos += len;
@@ -258,7 +259,7 @@ static int unwrap_kbag(const Blob *b, const Image *m, Img3Options *options) {
     return fail("GID decryption requires an encrypted IMG3");
   Img3Kbag bag;
   for (size_t i = 0; i < m->count; i++) {
-    if (img3_kbag(b, m, i, &bag) || bag.state != 1 ||
+    if (img3_kbag(b, m, i, &bag) || bag.state != (gid->dev ? 2u : 1u) ||
         (gid->pseudo && bag.bits != 128) || bag.wrapped_n > bag.avail)
       continue;
     memcpy(options->ivkey, bag.data, bag.wrapped_n);
@@ -268,8 +269,9 @@ static int unwrap_kbag(const Blob *b, const Image *m, Img3Options *options) {
     options->key_size = bag.bits / 8;
     return 0;
   }
-  return fail(gid->pseudo ? "pseudo-GID requires a production AES-128 kbag"
-                          : "GID requires a valid production kbag");
+  const char *kind = gid->dev ? "development" : "production";
+  return gid->pseudo ? failf("pseudo-GID requires a %s AES-128 kbag", kind)
+                     : failf("GID requires a valid %s kbag", kind);
 }
 
 int img3_unwrap_key(const Blob *file, const Image *image,
