@@ -52,7 +52,7 @@ static DtNode *parse_node(const unsigned char **pp, size_t *np, int depth) {
   if (!node)
     return NULL;
   for (uint32_t i = 0; i < nprops; i++) {
-    if (n < 36 || p[31])
+    if (n < 36)
       goto bad;
     uint32_t field = rd(p + 32), length = field & ~DT_PLACEHOLDER;
     size_t padded = ((size_t)length + 3) & ~(size_t)3;
@@ -168,7 +168,7 @@ static DtNode *find_parent(DtNode *root, const char *path, size_t length,
     slash--;
   *leaf = path + slash;
   *leaf_n = length - slash;
-  if (!*leaf_n || *leaf_n > 31)
+  if (!*leaf_n || *leaf_n > 32)
     return NULL;
   return find_node(root, path, slash ? slash - 1 : 0);
 }
@@ -241,7 +241,7 @@ int dt_set(DtNode *root, const char *spec) {
     return failf("no device tree node for '%.*s'", (int)(equals - spec), spec);
   if (parse_value(equals + 1, &value))
     return 1;
-  char name[32] = {0};
+  char name[33] = {0};
   memcpy(name, leaf, leaf_n);
   DtProp *prop = find_prop(node, name);
   if (!prop) {
@@ -541,8 +541,8 @@ static int json_prop(struct json_object_s *object, DtProp *prop) {
   struct json_value_s *flag = json_member(object, "placeholder");
   struct json_string_s *text = name ? json_value_as_string(name) : NULL;
   Buf bytes = {0};
-  if (!text || text->string_size > 31)
-    return fail("device tree JSON property needs a name of at most 31 bytes");
+  if (!text || text->string_size > 32)
+    return fail("device tree JSON property needs a name of at most 32 bytes");
   memcpy(prop->name, text->string, text->string_size);
   prop->placeholder = flag && json_value_is_true(flag);
   if (hex && (text = json_value_as_string(hex))) {

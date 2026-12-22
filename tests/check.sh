@@ -82,6 +82,9 @@ check "device tree edit inside im4p" grep -q "debug-enabled = 0x1" dt4.txt
 "$R" dt.bin dt.img3 --create img3 --type dtre
 "$R" dt.img3 dt.new.img3 --dt-set chosen/debug-enabled=u32:1 && "$R" dt.new.img3 --dt-print > dt3.txt
 check "device tree edit inside img3" grep -q "debug-enabled = 0x1" dt3.txt
+"$R" dt.bin dt.long --dt-set chosen/function-secondary_charge_status=u32:7 && "$R" dt.long --dt-json > long.json
+"$R" long.json dt.long2 --create devicetree
+check "a 32-byte property name has no NUL and round trips" same dt.long dt.long2
 
 printf '\211\120\116\107\015\012\032\012\000\000\000\015\111\110\104\122\000\000\000\004\000\000\000\003\010\006\000\000\000\264\364\256\306\000\000\000\074\111\104\101\124\170\234\143\140\070\301\320\240\261\212\341\177\100\017\103\103\105\036\303\177\006\256\023\254\377\215\126\261\066\104\365\260\376\157\312\143\155\140\020\071\301\325\140\263\212\353\177\112\017\127\103\117\036\327\177\000\346\302\023\303\276\377\347\376\000\000\000\000\111\105\116\104\256\102\140\202' > logo.png
 "$R" logo.png logo.ibootim --create ibootim --offset 3,0 && "$R" logo.ibootim logo2.png --png >/dev/null && "$R" logo2.png logo2.ibootim --create ibootim --offset 3,0

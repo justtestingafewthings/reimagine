@@ -4,7 +4,8 @@
 #include "common.h"
 
 typedef struct {
-  char name[32];
+  /* 32 bytes on disk, not always NUL-terminated */
+  char name[33];
   /* Bit 31 of the length field: iBoot replaces the value at boot. */
   int placeholder;
   unsigned char *value;
