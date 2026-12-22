@@ -92,6 +92,14 @@ cat payload plain.img3 payload lzss.im4p wrapped.img4 payload enc.img3 > dump
 check "nor dump extract by index" same enc.img3 third.out
 "$R" dump typed.out --nor --type krnl >/dev/null
 check "nor dump extract by type" same wrapped.img4 typed.out
+v=$(($(wc -c < enc.img3) + 40))
+{ head -c 4 enc.img3
+  printf "\\$(printf %03o $((v & 255)))\\$(printf %03o $((v >> 8 & 255)))\\$(printf %03o $((v >> 16 & 255)))\\$(printf %03o $((v >> 24)))"
+  tail -c +9 enc.img3; head -c 40 payload; } > padded.img3
+"$R" padded.img3 padded.out -r --pseudo-gid
+check "img3 with padding after its tags, as read from NOR" same payload padded.out
+"$R" payload repadded.img3 -t padded.img3 && "$R" payload unpadded.img3 -t enc.img3
+check "template repack drops the padding" same unpadded.img3 repadded.img3
 
 mkdir fw && cp enc.img3 enc.im4p plain.img3 fw/
 "$R" fw --keys-list > kbags.json

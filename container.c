@@ -70,13 +70,14 @@ static int parse_image(const Blob *b, Image *m, int lenient) {
     if (n < 20)
       return fail("invalid IMG3 header");
     size_t total = rd(p + 4), data = rd(p + 8);
+    /* images read back from NOR carry alignment padding after the tags */
     if (lenient ? total < 20 || total > n || data > total - 20
-                : total != n || data != n - 20 || rd(p + 12) > n - 20)
+                : total != n || data > n - 20 || rd(p + 12) > data)
       return fail("invalid IMG3 header");
     m->format = 3;
     m->encryption = 5;
     m->name = rd(p + 16);
-    size_t pos = 20, data_count = 0, end = lenient ? 20 + data : n;
+    size_t pos = 20, data_count = 0, end = 20 + data;
     n = total;
     while (pos < end) {
       if (end - pos < 12 || m->count >= 128)
