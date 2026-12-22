@@ -88,6 +88,7 @@ void cli_usage(const char *program) {
       {"NOR:", ""},
       {"--nor", "list the images in a dump, or extract one"},
       {"--index <n>", "extract the n-th image"},
+      {"--type <4cc>", "extract the first image of that type"},
       {"Keys:", ""},
       {"--keys-db <dir>", "key store directory"},
       {"--keys-sync", "update keys from fwkeydb"},
