@@ -261,8 +261,14 @@ static int im4p_gid_key(Options *o, const Img4 *img) {
   Kbag bag;
   if (o->gid_8930 || o->gid_pseudo)
     return fail("--8930-gid and --pseudo-gid only unwrap IMG3 kbags");
-  if (!img->has_im4p || !img->im4p.keybag)
-    return fail("GID decryption requires an encrypted IMG3, IM4P or IMG4");
+  if (!img->has_im4p || !img->im4p.keybag) {
+    if (o->print_ivkey)
+      return fail("image has no kbags");
+    if (o->output && !o->encrypt)
+      fprintf(stderr, "reimagine: image has no kbags, so it is not "
+                      "decrypted\n");
+    return 0;
+  }
   for (size_t i = 0; !im4p_kbag(&img->im4p, i, &bag); i++) {
     unsigned char ivkey[48];
     size_t n = 16 + bag.key_n;
