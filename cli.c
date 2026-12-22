@@ -374,7 +374,10 @@ static int run_legacy(Options *o) {
     if (raw && o->compress && !o->decompress && output && !o->key_hex &&
         !o->iv_hex && !gid)
       return container_kernel(source, output, 1, o->template);
-    if (!output || raw || o->compress || o->decompress || gid ||
+    if (gid)
+      return fail("an IMG1/2/3 template is repacked unencrypted, so it takes "
+                  "no GID option");
+    if (!output || raw || o->compress || o->decompress ||
         (o->key_hex == NULL) != (o->iv_hex == NULL))
       return fail("-t/--template requires PAYLOAD OUTPUT and a template; "
                   "supply both -iv and -k for encrypted UID images");
@@ -1124,6 +1127,18 @@ static int do_template(Options *o) {
     int original = im4p->has_compression ? CODEC_LZFSE
                    : im4p->keybag        ? CODEC_NONE
                                          : codec_detect(im4p->data, im4p->data_n);
+    if ((o->img3.gid.size || o->key_n) && !o->encrypt) {
+      fail("a key given with a template needs --encrypt");
+      goto done;
+    }
+    if (o->img3.gid.size) {
+      if (!im4p->keybag) {
+        fail("GID repacking needs an encrypted template");
+        goto done;
+      }
+      if (im4p_gid_key(o, &tmpl.img4))
+        goto done;
+    }
     edit_from_options(o, &e);
     e.plain = &payload;
     /* Carry the template's KPP or monitor over to the new kernel. */
@@ -1136,6 +1151,7 @@ static int do_template(Options *o) {
     if (!img4_rebuild(&tmpl.img4, &e, &out))
       result = write_blob(o->output, out.p, out.n);
   }
+done:
   buf_free(&out);
   free(discard.p);
   free(payload.p);

@@ -46,6 +46,11 @@ check "im4p GID kbag unwraps to the IV and key" \
   test "$("$R" gid.im4p --gid $GID --print-ivkey)" = $KBAG
 "$R" gid.im4p gid.out -r --gid $GID
 check "im4p GID decrypt keeps an unaligned length" same payload gid.out
+head -c 4097 "$R" > other
+"$R" other tmpl.im4p -t gid.im4p --gid $GID --encrypt && "$R" tmpl.im4p tmpl.out -r --gid $GID
+check "im4p template encrypts with the GID-unwrapped key" same other tmpl.out
+check "a template key needs --encrypt" not "$R" other tmpl2.im4p -t gid.im4p --gid $GID
+check "an IMG3 template takes no GID option" not "$R" other tmpl.img3 -t enc.img3 --pseudo-gid
 check "a GID option leaves an unencrypted im4p readable" "$R" none.im4p -l --gid $GID
 "$R" payload devk.im4p --create im4p --type ibss -iv $IV -k $KEY256 --gid $GID --dev-kbag --kbag $(printf '%096d' 0)
 check "im4p development kbag" \
