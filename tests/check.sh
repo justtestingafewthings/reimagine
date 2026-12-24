@@ -23,6 +23,12 @@ head -c 150001 "$R" > payload
 "$R" payload plain.img3 --create img3 --type ibss --vers iBoot-1 --tag SEPO=s5l8940x --tag CHIP=8940 --tag BORD=8 --tag ECID=1122334455667788
 "$R" plain.img3 plain.out -r
 check "img3 create and extract" same payload plain.out
+"$R" payload kc.img3 -c --type krnl --create img3
+"$R" kc.img3 kc.lzss -r && "$R" kc.img3 kc.out -r -x
+check "img3 create -c stores complzss" sh -c 'head -c 8 kc.lzss | grep -q complzss'
+check "img3 create -c round trip" same payload kc.out
+"$R" kc.lzss kcx.img3 -x --type krnl --create img3 && "$R" kcx.img3 kcx.out -r
+check "img3 create -x stores the decompressed payload" same payload kcx.out
 "$R" payload enc.img3 --create img3 --type ibss -iv $IV -k $KEY128 --pseudo-gid
 "$R" enc.img3 enc.out -r --pseudo-gid
 check "img3 encrypt with a wrapped KBAG" same payload enc.out

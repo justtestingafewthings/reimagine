@@ -596,12 +596,12 @@ static int png_to_ibootim(const Options *o, Blob *file) {
   return 0;
 }
 
-static int create_img3(Options *o, Blob *payload) {
+static int create_img3(Options *o, const Blob *payload) {
   Img3Params p;
-  Blob cert = {0};
-  Buf out = {0};
+  Blob cert = {0}, plain = {0}, packed_view;
+  Buf out = {0}, packed = {0};
   unsigned char wrapped[48];
-  int result = 1;
+  int result = 1, stored, codec;
   memset(&p, 0, sizeof(p));
   if (!o->type || strlen(o->type) != 4)
     return fail("--create img3 requires --type with four characters");
@@ -633,10 +633,29 @@ static int create_img3(Options *o, Blob *payload) {
       p.kbag = wrapped;
     p.dev_kbag = o->dev_kbag;
   }
+  stored = codec_detect(payload->p, payload->n);
+  codec = target_codec(o, stored);
+  if (codec == CODEC_LZFSE && stored != CODEC_LZFSE) {
+    fail("an IMG3 payload cannot be LZFSE compressed");
+    goto done;
+  }
+  if (codec != stored && stored != CODEC_NONE) {
+    if (codec_decode(payload->p, payload->n, 0, &plain, NULL))
+      goto done;
+    payload = &plain;
+  }
+  if (codec != stored && codec != CODEC_NONE) {
+    if (codec_encode(codec, payload->p, payload->n, NULL, NULL, &packed))
+      goto done;
+    packed_view = (Blob){packed.p, packed.n};
+    payload = &packed_view;
+  }
   if (!img3_create(&p, payload, &out))
     result = write_blob(o->output, out.p, out.n);
 done:
   buf_free(&out);
+  buf_free(&packed);
+  free(plain.p);
   free(cert.p);
   return result;
 }
