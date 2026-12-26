@@ -3,7 +3,7 @@
 @ the constants are the s5l8720 analogs, derived from the iBoot-240.4 SecureROM
 @ and a known-good 24Kpwn LLB:
 @   NEW_PC  0x1e61  - image3 tag-loop epilogue (byte-identical to the 8920 one)
-@   NEW_LR  0x22cf  - resume point after the tag loop
+@   NEW_LR  0x22cd  - resume at the movs r5,#0 (0x22cc) after a passing tag loop, else the load fails at 0x2302
 @   SHA1_DWORD_ADDRESS/VALUE - the SHA1 descriptor output field at base+0x240fc
 @   NEW_LR_ADDRESS - saved-pc stack slot (stack scratch 0x2202fe24 + 0x74)
 @ Credit: 24Kpwn (0x24000 segment overflow) by chronic, CPICH, ius,
@@ -12,7 +12,7 @@
 .set SHA1_DWORD_ADDRESS, 0x220240fc
 .set SHA1_DWORD_VALUE,   0x38000040
 .set NEW_LR_ADDRESS,     0x2202fe98
-.set NEW_LR_VALUE,       0x22cf
+.set NEW_LR_VALUE,       0x22cd
 .set NEW_PC_VALUE,       0x1e61
 
 .text
