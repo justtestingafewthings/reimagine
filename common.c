@@ -1,5 +1,6 @@
 #include "common.h"
 #include <ctype.h>
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,10 +32,10 @@ int read_blob(const char *path, Blob *b) {
   FILE *f = fopen(path, "rb");
   long n;
   if (!f)
-    return fail("cannot open input");
+    return failf("cannot open %s: %s", path, strerror(errno));
   if (fseek(f, 0, SEEK_END) || (n = ftell(f)) < 0 || fseek(f, 0, SEEK_SET)) {
     fclose(f);
-    return fail("cannot size input");
+    return failf("cannot size %s", path);
   }
   b->n = (size_t)n;
   b->p = malloc(b->n ? b->n : 1);
@@ -46,7 +47,7 @@ int read_blob(const char *path, Blob *b) {
     fclose(f);
     free(b->p);
     b->p = NULL;
-    return fail("cannot read input");
+    return failf("cannot read %s", path);
   }
   fclose(f);
   return 0;

@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "nor.h"
 #include "sha.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -308,9 +309,10 @@ int nor_extract(const char *source, const char *output, const char *type,
     return fail("--index requires an output file");
   int fd = open(source, O_RDONLY);
   if (fd < 0 || fstat(fd, &st)) {
+    int error = errno;
     if (fd >= 0)
       close(fd);
-    return fail("cannot open input");
+    return failf("cannot open %s: %s", source, strerror(error));
   }
   if (st.st_size <= 0) {
     close(fd);

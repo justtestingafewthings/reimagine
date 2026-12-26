@@ -588,7 +588,7 @@ static int kbag_walk(const char *db, int missing, const char *path,
   struct stat st;
   char hex[2 * 48 + 1];
   if (stat(path, &st))
-    return depth ? 0 : fail("cannot open input");
+    return depth ? 0 : failf("cannot open %s: %s", path, strerror(errno));
   if (S_ISREG(st.st_mode)) {
     const char *slash = strrchr(path, '/');
     unsigned char raw[48], ivkey[48];
@@ -611,7 +611,7 @@ static int kbag_walk(const char *db, int missing, const char *path,
   size_t n = 0;
   int result = 0;
   if (!dir)
-    return depth ? 0 : fail("cannot open input");
+    return depth ? 0 : failf("cannot open %s: %s", path, strerror(errno));
   for (struct dirent *e; (e = readdir(dir));) {
     if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
       continue;

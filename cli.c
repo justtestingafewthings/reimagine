@@ -392,7 +392,7 @@ static int run_legacy(Options *o) {
     return fail("-c and -x cannot be combined");
 
   if (raw && !tags && container < 0 && gid)
-    return fail("cannot open input");
+    return failf("cannot open %s", source);
   /* Everything else keeps the IMG3 container, or is not IMG1/2/3 at all. */
   if (!raw || tags || container < 0 || (container && o->compress) ||
       (!container && !o->compress && !o->decompress)) {
