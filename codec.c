@@ -101,6 +101,19 @@ int codec_decode(const unsigned char *p, size_t n, uint64_t usize, Blob *out,
   }
 }
 
+int codec_replace_trailer(const unsigned char *p, size_t n, const Blob *extra,
+                          Buf *out) {
+  if (codec_detect(p, n) != CODEC_LZSS)
+    return fail("payload is not a complzss stream");
+  size_t csize = rd_be(p + 16);
+  if (csize > n - COMPLZSS_HEADER)
+    return fail("truncated complzss payload");
+  buf_put(out, p, COMPLZSS_HEADER + csize);
+  if (extra)
+    buf_put(out, extra->p, extra->n);
+  return out->err ? fail("out of memory") : 0;
+}
+
 int codec_encode(int codec, const unsigned char *p, size_t n, const Blob *extra,
                  const unsigned char *header_from, Buf *out) {
   if (n > UINT32_MAX - 0x1000)

@@ -14,5 +14,8 @@ int codec_decode(const unsigned char *p, size_t n, uint64_t usize, Blob *out,
    (0x14 to 0x180) is kept. */
 int codec_encode(int codec, const unsigned char *p, size_t n, const Blob *extra,
                  const unsigned char *header_from, Buf *out);
+/* A complzss stream as is, with extra in place of what followed it. */
+int codec_replace_trailer(const unsigned char *p, size_t n, const Blob *extra,
+                          Buf *out);
 
 #endif

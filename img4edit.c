@@ -94,8 +94,8 @@ static int update_digest(const Der *im4m, const char *type,
 }
 
 /* Compress and encrypt a payload the way the target IM4P stores it. A payload
-   that arrives compressed is kept as is unless a codec was asked for; usize
-   comes in as the stored image's, for when that holds. */
+   that arrives compressed is kept as is, bar a new trailer, unless a codec
+   was asked for; usize comes in as the stored image's, for when that holds. */
 static int pack_payload(const Im4Edit *e, size_t key_n, Buf *data,
                         uint64_t *algorithm, uint64_t *usize) {
   const Blob *given = e->plain;
@@ -103,23 +103,35 @@ static int pack_payload(const Im4Edit *e, size_t key_n, Buf *data,
   Blob plain = {0}, tail = {0};
   int result = 1;
   if (already != CODEC_NONE && !e->recode) {
-    buf_put(data, given->p, given->n);
-    codec = already;
-    if (already == CODEC_LZSS)
+    if (already == CODEC_LZSS && e->trailer) {
+      if (codec_replace_trailer(given->p, given->n, e->trailer, data))
+        goto done;
       *usize = rd_be(given->p + 12);
-    else if (!*usize) {
-      if (codec_decode(given->p, given->n, 0, &plain, NULL))
-        return 1;
-      *usize = plain.n;
+    } else {
+      buf_put(data, given->p, given->n);
+      if (already == CODEC_LZSS)
+        *usize = rd_be(given->p + 12);
+      else if (!*usize) {
+        if (codec_decode(given->p, given->n, 0, &plain, NULL))
+          goto done;
+        *usize = plain.n;
+      }
     }
+    codec = already;
   } else if (already != CODEC_NONE) {
-    if (codec_decode(given->p, given->n, 0, &plain, &tail) ||
-        codec_encode(codec, plain.p, plain.n, tail.n ? &tail : e->trailer,
+    if (codec_decode(given->p, given->n, 0, &plain, &tail))
+      goto done;
+    const Blob *trailer =
+        codec == CODEC_LZSS
+            ? (e->trailer ? e->trailer : (tail.n ? &tail : NULL))
+            : NULL;
+    if (codec_encode(codec, plain.p, plain.n, trailer,
                      already == CODEC_LZSS ? given->p : NULL, data))
       goto done;
     *usize = plain.n;
   } else {
-    if (codec_encode(codec, given->p, given->n, e->trailer, e->lzss_header,
+    const Blob *trailer = codec == CODEC_LZSS ? e->trailer : NULL;
+    if (codec_encode(codec, given->p, given->n, trailer, e->lzss_header,
                      data))
       goto done;
     *usize = given->n;

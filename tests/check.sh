@@ -211,6 +211,43 @@ if "$R" edit.im4p --type rkrn 2>/dev/null; then bad "changing in place needs --i
 "$R" edit.im4p --type rkrn --in-place && "$R" edit.im4p -l > edit.txt
 check "--in-place rewrites the input" grep -q "type: rkrn" edit.txt
 
+# Trailer handling while creating and repacking kernels.
+printf 'OLD-TRAILER' > trailer.old
+printf 'NEW-TRAILER' > trailer.new
+oldn=$(wc -c < trailer.old)
+"$R" payload tr.im4p --create im4p --type krnl -c --trailer trailer.old
+"$R" tr.im4p --save trailer=tr.got
+check "--create im4p appends --trailer" same trailer.old tr.got
+"$R" payload tr.img4 --create img4 --type krnl -c --trailer trailer.old
+"$R" tr.img4 --save trailer=tr.got4
+check "--create img4 appends --trailer" same trailer.old tr.got4
+"$R" payload tr.img3 --create img3 --type krnl -c --trailer trailer.old
+"$R" tr.img3 tr.stream -r && tail -c "$oldn" tr.stream > tr.got3
+check "--create img3 appends --trailer" same trailer.old tr.got3
+"$R" tr.im4p tr.stream.lzss -r
+"$R" tr.stream.lzss tr.re.im4p --create im4p --type krnl -c --trailer trailer.new
+"$R" tr.re.im4p --save trailer=tr.got5
+check "repacking an LZSS payload takes the given trailer" same trailer.new tr.got5
+"$R" tr.re.im4p tr.re.raw -r -x
+check "repacked LZSS trailer round trip" same payload tr.re.raw
+"$R" payload tr.enc.im4p --create im4p --type krnl -c --trailer trailer.old -iv $IV -k $KEY256 --kbag $KBAG
+"$R" other tr.tmpl.im4p -t tr.enc.im4p -iv $IV -k $KEY256 --encrypt
+"$R" tr.tmpl.im4p tr.tmpl.raw -r -x -iv $IV -k $KEY256
+check "an encrypted template repacks its payload" same other tr.tmpl.raw
+"$R" tr.tmpl.im4p --save trailer=tr.got6 -iv $IV -k $KEY256
+check "an encrypted template keeps its trailer" same trailer.old tr.got6
+"$R" tr.im4p tr.wrap.img4 --create img4 --trailer trailer.new
+"$R" tr.wrap.img4 --save trailer=tr.got7
+check "--create img4 from an IM4P swaps its trailer" same trailer.new tr.got7
+"$R" tr.wrap.img4 tr.wrap.raw -r -x
+check "swapping a trailer keeps the kernel" same payload tr.wrap.raw
+"$R" tr.stream.lzss tr.swap.img3 --create img3 --type krnl --trailer trailer.new
+"$R" tr.swap.img3 tr.swap.stream -r && tail -c "$oldn" tr.swap.stream > tr.got8
+check "--create img3 swaps the trailer of an LZSS payload" same trailer.new tr.got8
+check "--trailer needs an LZSS payload" not "$R" payload tr.bad.im4p --create im4p --type krnl --trailer trailer.old
+"$R" other tr.nokey.im4p -t tr.enc.im4p
+check "an encrypted template with no key still takes a payload" test -s tr.nokey.im4p
+
 
 if [ $fails -ne 0 ]; then echo "$fails checks failed"; exit 1; fi
 echo "all checks passed"

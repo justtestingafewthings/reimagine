@@ -555,6 +555,14 @@ static int target_codec(const Options *o, int original) {
                          : original;
 }
 
+static int read_trailer(const Options *o, int codec, Blob *out) {
+  if (!o->trailer)
+    return 0;
+  if (codec != CODEC_LZSS)
+    return fail("--trailer requires an LZSS payload");
+  return read_blob(o->trailer, out);
+}
+
 static void edit_from_options(const Options *o, Im4Edit *e) {
   memset(e, 0, sizeof(*e));
   e->type = o->type;
@@ -598,7 +606,7 @@ static int png_to_ibootim(const Options *o, Blob *file) {
 
 static int create_img3(Options *o, const Blob *payload) {
   Img3Params p;
-  Blob cert = {0}, plain = {0}, packed_view;
+  Blob cert = {0}, trailer = {0}, plain = {0}, packed_view;
   Buf out = {0}, packed = {0};
   unsigned char wrapped[48];
   int result = 1, stored, codec;
@@ -639,14 +647,23 @@ static int create_img3(Options *o, const Blob *payload) {
     fail("an IMG3 payload cannot be LZFSE compressed");
     goto done;
   }
-  if (codec != stored && stored != CODEC_NONE) {
-    if (codec_decode(payload->p, payload->n, 0, &plain, NULL))
+  if (read_trailer(o, codec, &trailer))
+    goto done;
+  const Blob *extra = o->trailer ? &trailer : NULL;
+  if (extra && stored == CODEC_LZSS) {
+    if (codec_replace_trailer(payload->p, payload->n, extra, &packed))
       goto done;
-    payload = &plain;
+  } else {
+    if (codec != stored && stored != CODEC_NONE) {
+      if (codec_decode(payload->p, payload->n, 0, &plain, NULL))
+        goto done;
+      payload = &plain;
+    }
+    if (codec != stored && codec != CODEC_NONE &&
+        codec_encode(codec, payload->p, payload->n, extra, NULL, &packed))
+      goto done;
   }
-  if (codec != stored && codec != CODEC_NONE) {
-    if (codec_encode(codec, payload->p, payload->n, NULL, NULL, &packed))
-      goto done;
+  if (packed.n) {
     packed_view = (Blob){packed.p, packed.n};
     payload = &packed_view;
   }
@@ -657,6 +674,7 @@ done:
   buf_free(&packed);
   free(plain.p);
   free(cert.p);
+  free(trailer.p);
   return result;
 }
 
@@ -688,6 +706,7 @@ static int create_im4p(Options *o, const Blob *payload, Buf *out,
                        int force_img4) {
   Img4 blank;
   Im4Edit e;
+  Blob trailer = {0};
   if (o->img3.gid.size && gid_im4p_kbags(o))
     return 1;
   img4_blank(&blank);
@@ -700,7 +719,39 @@ static int create_im4p(Options *o, const Blob *payload, Buf *out,
   if (o->key_n && !o->kbag_count)
     return fail("encrypting an IM4P needs --kbag");
   e.codec = target_codec(o, CODEC_NONE);
-  return img4_rebuild(&blank, &e, out);
+  int stored = codec_detect(payload->p, payload->n);
+  if (read_trailer(o, stored != CODEC_NONE && !e.recode ? stored : e.codec, &trailer))
+    return 1;
+  if (o->trailer)
+    e.trailer = &trailer;
+  int result = img4_rebuild(&blank, &e, out);
+  free(trailer.p);
+  return result;
+}
+
+/* --create img4 from an IM4P; a --trailer has to see into its payload. */
+static int create_img4_from_im4p(Options *o, const Img4 *im4p, Buf *out) {
+  Im4Edit e;
+  Input src;
+  Blob trailer = {0};
+  int result = 1;
+  edit_from_options(o, &e);
+  e.force_img4 = 1;
+  if (!o->trailer)
+    return img4_rebuild(im4p, &e, out);
+  memset(&src, 0, sizeof(src));
+  src.kind = 4;
+  src.img4 = *im4p;
+  if (!load_decrypted(o, &src) &&
+      !read_trailer(o, target_codec(o, src.codec), &trailer)) {
+    e.plain = &src.decrypted;
+    e.trailer = &trailer;
+    e.codec = target_codec(o, src.codec);
+    result = img4_rebuild(im4p, &e, out);
+  }
+  free(trailer.p);
+  input_free(&src);
+  return result;
 }
 
 static int do_create(Options *o) {
@@ -729,13 +780,10 @@ static int do_create(Options *o) {
       result = write_blob(o->output, out.p, out.n);
   } else if (!strcmp(o->create, "img4")) {
     Img4 parsed;
-    Im4Edit e;
-    edit_from_options(o, &e);
-    e.force_img4 = 1;
     if (img4_magic(file.p, file.n)) {
       if (img4_parse(file.p, file.n, &parsed) || !parsed.has_im4p)
         fail("--create img4 needs an IM4P or a raw payload with --type");
-      else if (!img4_rebuild(&parsed, &e, &out))
+      else if (!create_img4_from_im4p(o, &parsed, &out))
         result = write_blob(o->output, out.p, out.n);
     } else if (!png_to_ibootim(o, &file) && !create_im4p(o, &file, &out, 1))
       result = write_blob(o->output, out.p, out.n);
@@ -749,13 +797,17 @@ static int do_create(Options *o) {
 static int store_payload(Options *o, Input *in, const Blob *plain,
                          const char *path) {
   Buf out = {0};
+  Blob trailer_file = {0};
   int result = 1, codec = target_codec(o, in->codec);
   if (in->kind != 4 && o->encrypt)
     return fail("--encrypt applies to IM4P and IMG4 images");
+  if (read_trailer(o, codec, &trailer_file))
+    return 1;
+  const Blob *trailer = o->trailer ? &trailer_file : &in->trailer;
   const unsigned char *header = in->codec == CODEC_LZSS ? in->decrypted.p : NULL;
   if (in->kind == 1) {
     Blob packed;
-    if (!codec_encode(codec, plain->p, plain->n, &in->trailer, header, &out)) {
+    if (!codec_encode(codec, plain->p, plain->n, trailer, header, &out)) {
       packed.p = out.p;
       packed.n = out.n;
       result = container_repack(&in->file, &in->image, &packed, path,
@@ -765,16 +817,16 @@ static int store_payload(Options *o, Input *in, const Blob *plain,
     Im4Edit e;
     edit_from_options(o, &e);
     e.plain = plain;
-    e.trailer = &in->trailer;
+    e.trailer = trailer;
     e.lzss_header = header;
     e.codec = codec;
     e.recode = 1;
     if (!img4_rebuild(&in->img4, &e, &out))
       result = write_blob(path, out.p, out.n);
-  } else if (!codec_encode(codec, plain->p, plain->n, &in->trailer, header,
-                           &out))
+  } else if (!codec_encode(codec, plain->p, plain->n, trailer, header, &out))
     result = write_blob(path, out.p, out.n);
   buf_free(&out);
+  free(trailer_file.p);
   return result;
 }
 
@@ -1090,15 +1142,15 @@ static int do_img4(Options *o, Input *in) {
   if (touch && transform) {
     if (load_payload(o, in) || (o->patch && apply_patch(o, &in->payload)))
       goto done;
+    codec = target_codec(o, in->codec);
+    if (read_trailer(o, codec, &trailer_file))
+      goto done;
     if (o->trailer) {
-      if (read_blob(o->trailer, &trailer_file))
-        goto done;
       free(in->trailer.p);
       in->trailer = trailer_file;
       trailer_file.p = NULL;
     }
     work = &in->payload;
-    codec = target_codec(o, in->codec);
   } else if (touch) {
     if (load_decrypted(o, in))
       goto done;
@@ -1116,7 +1168,7 @@ static int do_img4(Options *o, Input *in) {
   Im4Edit e;
   edit_from_options(o, &e);
   e.plain = work;
-  e.trailer = &in->trailer;
+  e.trailer = transform ? &in->trailer : NULL;
   e.lzss_header = in->codec == CODEC_LZSS ? in->decrypted.p : NULL;
   e.codec = codec;
   e.recode = transform;
@@ -1133,7 +1185,7 @@ done:
 /* PAYLOAD OUTPUT -t TEMPLATE, for an IM4P or IMG4 template. */
 static int do_template(Options *o) {
   Input tmpl;
-  Blob payload = {0}, discard = {0};
+  Blob payload = {0}, trailer_file = {0};
   Buf out = {0};
   int result = 1;
   if (load_file(o->template, &tmpl))
@@ -1142,12 +1194,8 @@ static int do_template(Options *o) {
     fail("-t/--template requires PAYLOAD OUTPUT and a template");
   else if (!tmpl.img4.has_im4p)
     fail("template has no IM4P");
-  else if (!read_blob(o->source, &payload)) {
+  else {
     const Im4p *im4p = &tmpl.img4.im4p;
-    Im4Edit e;
-    int original = im4p->has_compression ? CODEC_LZFSE
-                   : im4p->keybag        ? CODEC_NONE
-                                         : codec_detect(im4p->data, im4p->data_n);
     if ((o->img3.gid.size || o->key_n) && !o->encrypt) {
       fail("a key given with a template needs --encrypt");
       goto done;
@@ -1160,21 +1208,36 @@ static int do_template(Options *o) {
       if (im4p_gid_key(o, &tmpl.img4))
         goto done;
     }
+    if (read_blob(o->source, &payload))
+      goto done;
+    /* Without a key, an encrypted template's codec and trailer are unknown. */
+    int readable = !im4p->keybag || o->key_n;
+    if (!readable &&
+        (readable = !keys_for_im4p(o->keys_db, im4p, o->ivkey, &o->key_n)))
+      note_stored_key();
+    if (readable && load_payload(o, &tmpl))
+      goto done;
+    int original = im4p->has_compression ? CODEC_LZFSE
+                   : readable            ? tmpl.codec
+                                         : CODEC_NONE;
+    int codec = target_codec(o, original);
+    if (read_trailer(o, codec, &trailer_file))
+      goto done;
+    Im4Edit e;
     edit_from_options(o, &e);
     e.plain = &payload;
-    /* Carry the template's KPP or monitor over to the new kernel. */
-    if (original == CODEC_LZSS && !im4p->keybag &&
-        !codec_decode(im4p->data, im4p->data_n, 0, &discard, &tmpl.trailer)) {
+    e.lzss_header = original == CODEC_LZSS ? tmpl.decrypted.p : NULL;
+    if (o->trailer)
+      e.trailer = &trailer_file;
+    else if (original == CODEC_LZSS && tmpl.trailer.n)
       e.trailer = &tmpl.trailer;
-      e.lzss_header = im4p->data;
-    }
-    e.codec = target_codec(o, original);
+    e.codec = codec;
     if (!img4_rebuild(&tmpl.img4, &e, &out))
       result = write_blob(o->output, out.p, out.n);
   }
 done:
   buf_free(&out);
-  free(discard.p);
+  free(trailer_file.p);
   free(payload.p);
   input_free(&tmpl);
   return result;
