@@ -1079,9 +1079,11 @@ static int do_img4(Options *o, Input *in) {
   }
   /* A plain copy or a metadata edit leaves a payload it cannot decrypt. */
   int touch = transform || o->key_hex || o->raw || !meta || o->encrypt;
-  if (touch && img->im4p.keybag && !o->key_n &&
-      !keys_for_im4p(o->keys_db, &img->im4p, o->ivkey, &o->key_n))
+  if (img->im4p.keybag && !o->key_n &&
+      !keys_for_im4p(o->keys_db, &img->im4p, o->ivkey, &o->key_n)) {
     note_stored_key();
+    touch = 1;
+  }
   if (touch && img->im4p.keybag && !o->key_n && !transform && !o->raw)
     touch = 0;
   const Blob *work = NULL;
